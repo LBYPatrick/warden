@@ -168,9 +168,14 @@ warden restore ~/full.tar.gz --dry-run
 
 Modules are `git` (identities/signing keys), `ssh` (SSH config/keys), and `pkg` (packages/tools and Linux APT sources). Backup defaults to `all` and scans packages unless `--skip-scan` is supplied. Restore defaults to modules recorded in the archive. Only selected modules and their referenced keys are restored. Missing SSH config is backed up as an empty config. SSH hosts with missing key files are omitted by default; `--include-missing` retains those hosts and their original references with a notice.
 
-Identities merge by name, package/tool lists by sorted union, and SSH Host/Match blocks by name. Existing SSH config is copied to `~/.ssh/config.bak`. The `-c` override also controls restore's destination config. Linux APT sources use their original `/etc/apt` paths and can require sudo.
+Restore merges identities by name and combines package and tool lists. It matches SSH `Host` blocks by their alias patterns.
+It keeps distinct aliases that share a key or server. It also keeps repeated blocks with different settings. Existing SSH config is copied to `~/.ssh/config.bak`. The `-c` override also controls restore's destination config. Linux APT sources use their original `/etc/apt` paths and can require sudo.
 
-**Key deduplication:** Git and SSH share a content-based key collector. Identical pairs under different names are archived once. Restore searches `~/.ssh`, `~/.warden/keys`, configured signing keys, and SSH identity paths, reuses matching key pairs, and rewrites references. Public-key comments and supported private-key encodings do not affect identity. Encrypted private keys that cannot be parsed without a passphrase are compared by contents. Existing different keys are preserved under their original names; incoming collisions receive a new name. Repeated restores do not add copies, including duplicate pairs in older Python archives.
+Warden stores one key pair in the archive when several names refer to the same key.
+Restore searches `~/.ssh`, `~/.warden/keys`, configured Git signing keys, and SSH identity paths.
+It checks the public fingerprint, including the fingerprint in supported encrypted OpenSSH keys.
+It compares opaque files by content. Restore prefers a complete original pair over a complete Warden-managed copy.
+It updates matching references in the selected modules and leaves existing key files in place.
 
 Archives contain private keys and are **not encrypted**. Archives, configs, and restored keys are written with private permissions. Restore rejects traversal, links, duplicate members, invalid metadata, and oversized archives before applying changes. Writes are atomic per file, not a transaction across the whole restore.
 

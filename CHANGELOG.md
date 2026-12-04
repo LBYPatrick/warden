@@ -9,6 +9,8 @@
 
 ### Fixed
 
+- Reuse original SSH keys across archive transfers. Keep separate host aliases that use the same key.
+
 - Report Git configuration errors when reading the current identity.
 - Preserve SSH global settings during restore. Read the full gzip stream before writing restored files.
 - Keep Linux package names with architecture suffixes. Accept an empty pacman inventory.

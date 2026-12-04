@@ -119,7 +119,7 @@ fn backup_ssh(app: &App, files: &mut Files, text: &str, include_missing: bool) -
             result.push_str(&ssh::rewrite(&block, |s| keys::collect(app, files, s))?);
         }
     }
-    Ok(result)
+    Ok(ssh::merge("", &result))
 }
 
 pub fn backup(
@@ -393,7 +393,26 @@ pub fn restore(app: &App, filename: &str, spec: Option<&str>) -> Result<()> {
     let ssh = ssh::rewrite(ssh_source, |s| {
         Ok(keys.mapping.get(s).cloned().unwrap_or_else(|| s.to_owned()))
     })?;
-    let ssh = ssh::merge(&local, &ssh);
+    let local_ssh = if selected.contains("ssh") {
+        ssh::rewrite(&local, |reference| {
+            Ok(keys
+                .local_reference(app, reference)
+                .unwrap_or(reference)
+                .to_owned())
+        })?
+    } else {
+        String::new()
+    };
+    let ssh = ssh::merge(&local_ssh, &ssh);
+    if selected.contains("git") {
+        for identity in existing.identities.values_mut() {
+            if let Some(reference) = identity.get_mut("signing_key")
+                && let Some(dest) = keys.local_reference(app, reference)
+            {
+                *reference = dest.to_owned();
+            }
+        }
+    }
     let mut apt = BTreeMap::new();
     if selected.contains("pkg") {
         for (name, bytes) in &files {
@@ -534,6 +553,65 @@ mod tests {
         restore(&app, "tests/fixtures/python-1.1.0.tar.gz", None)?;
         assert_eq!(fs::read(path)?, b"unrelated key");
         assert_eq!(fs::read_dir(tmp.path().join(".warden/keys"))?.count(), 3);
+        Ok(())
+    }
+
+    #[test]
+    fn archive_round_trips_share_one_key_across_distinct_hosts() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let first = app(&tmp.path().join("first"));
+        let second = app(&tmp.path().join("second"));
+        let source = first.home.join("Keys/we_ed25519");
+        let copy = first.home.join(".warden/keys/we_ed25519_legacy");
+        for base in [&source, &copy] {
+            write_atomic(base, b"fixture private", 0o600)?;
+            write_atomic(&base.with_extension("pub"), b"fixture public", 0o644)?;
+        }
+        // Only one host travels to the other machine. Other local aliases still need repair.
+        write_atomic(
+            &first.home.join(".ssh/config"),
+            b"Host alpha\n IdentityFile ~/Keys/we_ed25519\n",
+            0o600,
+        )?;
+        let archive = tmp.path().join("transfer.tar.gz");
+        let archive = archive.to_str().unwrap();
+        backup(&first, "git,ssh", Some(archive), true, false)?;
+        restore(&second, archive, None)?;
+        let mut local = Config::default();
+        local.identities.insert(
+            "local".into(),
+            [(
+                "signing_key".into(),
+                "~/.warden/keys/we_ed25519_legacy.pub".into(),
+            )]
+            .into(),
+        );
+        first.save(&local)?;
+        write_atomic(&first.home.join(".ssh/config"),
+            b"Host alpha\n IdentityFile ~/Keys/we_ed25519\nHost beta\n IdentityFile ~/.warden/keys/we_ed25519_legacy\n",0o600)?;
+        for _ in 0..2 {
+            backup(&second, "git,ssh", Some(archive), true, false)?;
+            restore(&first, archive, None)?;
+            let config = fs::read_to_string(first.home.join(".ssh/config"))?;
+            assert_eq!(config.matches("Host alpha").count(), 1);
+            assert_eq!(config.matches("Host beta").count(), 1);
+            assert!(!config.contains("_legacy"));
+            assert_eq!(
+                first.expand(&first.load()?.identities["local"]["signing_key"]),
+                source.with_extension("pub")
+            );
+            backup(&first, "git,ssh", Some(archive), true, false)?;
+            assert_eq!(
+                read_archive(Path::new(archive))?
+                    .0
+                    .keys()
+                    .filter(|k| k.starts_with("keys/"))
+                    .count(),
+                2
+            );
+            restore(&second, archive, None)?;
+        }
+        assert_eq!(fs::read_dir(second.home.join(".warden/keys"))?.count(), 2);
         Ok(())
     }
 
