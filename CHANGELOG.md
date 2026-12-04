@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Port the command line and terminal dashboard to Rust. Use Cargo for builds, tests, and release packages.
+- Keep package inventories for managers that are unavailable during a scan.
+
+### Fixed
+
+- Report Git configuration errors when reading the current identity.
+- Preserve SSH global settings during restore. Read the full gzip stream before writing restored files.
+- Keep Linux package names with architecture suffixes. Accept an empty pacman inventory.
+- Clear the dashboard filter when changing sections. Disable actions when the terminal cannot show their confirmation.
+
 ## [2.1.0] - 2026-09-14
 
 ### Added

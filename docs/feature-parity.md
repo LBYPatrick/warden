@@ -1,5 +1,7 @@
 # Python → Go feature parity
 
+This historical report describes the Go tests at commit `3dcace9`. See the [Rust port report](rust-port.md) for current checks.
+
 Reference: Python implementation at commit `5a60ca5` (VERSION `1.1.0`).
 Audit includes command dispatch, configuration, scanning/installing, archives,
 SSH merging, Mole, mirrors, and installation integrations.

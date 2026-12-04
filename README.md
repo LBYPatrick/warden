@@ -1,13 +1,18 @@
 <h1 align="center">Warden</h1>
 <p align="center"><strong>Describe the system you live in</strong></p>
 <p align="center">
-  <img src="https://img.shields.io/badge/Go-1.25+-00ADD8?logo=go&logoColor=white" alt="Go" />
+  <img src="https://img.shields.io/badge/Rust-2024-b7410e?logo=rust&logoColor=white" alt="Rust" />
   <img src="https://img.shields.io/badge/version-2.1.0-blue" alt="Version" />
   <img src="https://img.shields.io/badge/license-LGPL--3.0-green" alt="License" />
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey" alt="Platform" />
 </p>
 
-Warden captures Git identities, SSH configuration, packages, and developer tools in a portable JSON5 file. A native Go executable provides both a CLI and an interactive dashboard, with the sidebar navigation, rounded detail panels, and configurable appearance used by [Ashley](https://github.com/LBYPatrick/ashley).
+Warden manages Git identities, SSH settings, packages, and developer tools on macOS and Linux.
+This experimental branch uses Rust for the command line and the terminal dashboard.
+The dashboard follows the navigation and appearance of [Ashley](https://github.com/LBYPatrick/ashley).
+
+Build this branch with `make build`. Run `./build/warden tui` to open its dashboard.
+The remote installer and `warden update` select published releases.
 
 ## Install
 
@@ -149,7 +154,7 @@ warden pkg deps -o dependencies.json
 
 Developer tools: xcode (macOS), rustup, conda, node, pnpm, flutter, gcloud, aws, wrangler, android-tools. Tool installers may require additional system utilities or privileges.
 
-Scans replace the package/tool snapshot while preserving identities, and stop on a scan failure rather than saving incomplete results. Install/apply skips already-present entries unless forced. `--save` records successful and already-present packages; failed installations return a nonzero exit status. Homebrew installs in bulk with live CLI output and retries individual packages on failure. APT scans manual packages, falls back to dpkg, refreshes its index, filters unavailable packages, and uses bulk installation with individual retries. macOS operations that need Homebrew bootstrap it when missing. `pkg deps` emits JSON without decorative output.
+A scan updates the inventory for each available manager. It keeps identities and saved sections for unavailable managers. A scan error stops the save. Install/apply skips already-present entries unless forced. `--save` records successful and already-present packages; failed installations return a nonzero exit status. Homebrew installs in bulk with live CLI output and retries individual packages on failure. APT scans manual packages, falls back to dpkg, refreshes its index, filters unavailable packages, and uses bulk installation with individual retries. macOS operations that need Homebrew bootstrap it when missing. `pkg deps` emits JSON without decorative output.
 
 ### Backup and restore
 
@@ -187,7 +192,7 @@ Mole is installed through Homebrew if needed. `mole clean --dry-run` and `mole o
 
 `-c PATH`, `--dry-run`, and `--no-color` work before or after subcommands. `--version` reports the embedded binary version. Piped CLI output is plain text; `NO_COLOR` and truthy `WARDEN_NO_COLOR` disable color.
 
-`WARDEN_USE_CN=1` enables the existing Homebrew, Rust, Node/npm, PyPI, and GitHub mirror mappings for downloads and installations. Truthy flags accept `1`, `true`, or `yes` in Go. Pass environment settings to the installer side of a pipe:
+`WARDEN_USE_CN=1` enables the existing Homebrew, Rust, Node/npm, PyPI, and GitHub mirror mappings for downloads and installations. Use `1`, `true`, or `yes` to enable a flag. Pass environment settings to the installer side of a pipe:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/LBYPatrick/warden/main/scripts/remote-install.sh \
@@ -196,27 +201,36 @@ curl -fsSL https://raw.githubusercontent.com/LBYPatrick/warden/main/scripts/remo
 
 ## Development and releases
 
-Go 1.25+ is required only to build from source.
+Use the stable Rust toolchain with Cargo, Clippy, and rustfmt.
 
 ```bash
-make format        # gofmt + shell syntax checks
-make test          # race-enabled Go tests + vet
-make build         # build/warden with VERSION embedded
-make install       # install locally compiled binary and shell integrations
-make uninstall     # preserve configuration, keys, and archives
-make release       # four platform archives + per-archive SHA-256 files
-bash tests/install.sh  # offline installer test after make build
-bash tests/cli.sh      # compiled CLI and isolated Git/archive integration
-bash tests/migrate.sh  # offline Python-to-Go migration integration
+make format
+make test
+make build
+bash tests/cli.sh
+bash tests/install.sh
+bash tests/migrate.sh
 ```
 
-`cmd/warden` contains the entry point; `internal/app` owns config, identity, packages, archives, and updates; `internal/tui` owns the Bubble Tea dashboard. `scripts/release/package.sh` builds one self-contained archive. Runtime assets are the executable, license, man page, and completions.
+`make build` writes the executable to `build/warden`. Use `make install` to install it with the manual and shell completions.
 
-To publish, update `VERSION` and the README badge, commit the release, and push the matching `vX.Y.Z` tag. The release workflow verifies the tag/version match, runs tests, builds all four archives, and publishes a GitHub release. CI runs tests on macOS and Linux. Generated binaries and archives are ignored by Git.
+Run `bash scripts/release/package.sh` to build a release archive for the current platform and processor.
+Linux release builds use the musl Rust target and a musl C compiler.
+On macOS, `make release` builds all four archives. Install the required Rust targets, Zig, and cargo-zigbuild first.
+
+```bash
+rustup target add aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-musl x86_64-unknown-linux-musl
+make release
+```
+
+Use the same Rust toolchain for target installation and compilation.
+The release workflow builds packages for both processor types on macOS and Linux runners.
+Each archive contains the executable, license, manual, and shell completions.
+The package script writes a SHA-256 checksum beside each archive.
 
 For Zsh completions, add `fpath=(~/.zsh/completions $fpath)` before `autoload -Uz compinit && compinit`. Bash completions live in `~/.local/share/bash-completion/completions/warden`; the man page is in `~/.local/share/man/man1/warden.1`.
 
-See [the feature-parity audit](docs/feature-parity.md) for the Python baseline, regression coverage, and intentional migration changes.
+See the [Go audit and Rust verification report](docs/rust-port.md). The [Python compatibility report](docs/feature-parity.md) describes the earlier Go release.
 
 ## License
 

@@ -1,0 +1,536 @@
+//! Interactive terminal dashboard for the same commands as the CLI.
+mod operation;
+mod theme;
+mod view;
+
+use std::io::{self, IsTerminal, Write};
+use std::time::Duration;
+
+use anyhow::{Result, ensure};
+use crossterm::{
+    cursor::Show,
+    event::{
+        self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEvent, KeyEventKind,
+        KeyModifiers,
+    },
+    execute,
+    terminal::{self, EnterAlternateScreen, LeaveAlternateScreen},
+};
+use ratatui::{Terminal, backend::CrosstermBackend};
+
+use crate::{App, Config};
+use operation::{Action, Operation};
+use theme::{ACCENTS, MODES, Theme};
+
+const SECTIONS: [&str; 6] = [
+    "Overview",
+    "Identities",
+    "Packages",
+    "Archives",
+    "Maintenance",
+    "Settings",
+];
+const MIN_WIDTH: u16 = 38;
+const MIN_HEIGHT: u16 = 12;
+
+#[derive(Clone)]
+enum Open {
+    Section(usize),
+    Action(Action),
+    Restore,
+    Mode(&'static str),
+    Accent(&'static str),
+    None,
+}
+
+struct Entry {
+    label: String,
+    detail: String,
+    open: Open,
+}
+
+impl Entry {
+    fn new(label: impl Into<String>, detail: impl Into<String>, open: Open) -> Self {
+        Self {
+            label: label.into(),
+            detail: detail.into(),
+            open,
+        }
+    }
+}
+
+enum Screen {
+    Browse,
+    Filter,
+    Path(String),
+    Confirm(Action),
+    Busy,
+    Result(String),
+}
+
+struct Dashboard {
+    config: Config,
+    theme: Theme,
+    section: usize,
+    previous: usize,
+    entries: Vec<Entry>,
+    visible: Vec<usize>,
+    cursor: usize,
+    filter: String,
+    screen: Screen,
+    offset: u16,
+    max_offset: u16,
+}
+
+impl Dashboard {
+    fn new(app: &App) -> Self {
+        let config = app.load();
+        let theme = Theme::load(&app.home);
+        let errors = [config.as_ref().err(), theme.as_ref().err()]
+            .into_iter()
+            .flatten()
+            .map(|e| format!("{e:#}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut dashboard = Self {
+            config: config.unwrap_or_default(),
+            theme: theme.unwrap_or_default(),
+            section: 0,
+            previous: 0,
+            entries: vec![],
+            visible: vec![],
+            cursor: 0,
+            filter: String::new(),
+            screen: Screen::Browse,
+            offset: 0,
+            max_offset: 0,
+        };
+        dashboard.rebuild();
+        if !errors.is_empty() {
+            dashboard.report(errors);
+        }
+        dashboard
+    }
+
+    fn report(&mut self, message: String) {
+        self.offset = 0;
+        self.screen = Screen::Result(message);
+    }
+
+    fn select_section(&mut self, section: usize) {
+        if section == 5 && self.section != 5 {
+            self.previous = self.section;
+        }
+        self.section = section;
+        self.cursor = 0;
+        self.filter.clear();
+        self.screen = Screen::Browse;
+        self.rebuild();
+    }
+
+    fn rebuild(&mut self) {
+        self.entries = match self.section {
+            0 => vec![
+                Entry::new(
+                    "Browse identities",
+                    "Inspect or switch your global Git identity.",
+                    Open::Section(1),
+                ),
+                Entry::new(
+                    "Browse packages",
+                    "Inspect the saved packages and tools.",
+                    Open::Section(2),
+                ),
+                Entry::new(
+                    "Create a backup",
+                    "Save the identities, SSH files, and package list in an archive.",
+                    Open::Action(Action::Backup("all")),
+                ),
+                Entry::new(
+                    "Restore an archive",
+                    "Merge the archive with the local configuration.",
+                    Open::Restore,
+                ),
+            ],
+            1 => self
+                .config
+                .identities
+                .iter()
+                .map(|(name, id)| {
+                    let value = |key: &str| id.get(key).map(String::as_str).unwrap_or("—");
+                    let detail = format!(
+                        "Name\n{}\n\nEmail\n{}\n\nSigning key\n{}",
+                        value("name"),
+                        value("email"),
+                        value("signing_key")
+                    );
+                    Entry::new(name, detail, Open::Action(Action::Switch(name.clone())))
+                })
+                .collect(),
+            2 => {
+                let mut list = Vec::new();
+                for (manager, kinds) in &self.config.packages {
+                    for (kind, packages) in kinds {
+                        for package in packages {
+                            list.push(Entry::new(
+                                format!("{manager} / {kind} / {package}"),
+                                format!("{package}\n\nManager\n{manager}\n\nType\n{kind}"),
+                                Open::None,
+                            ));
+                        }
+                    }
+                }
+                for tool in &self.config.tools {
+                    list.push(Entry::new(
+                        format!("tool / {tool}"),
+                        format!("{tool}\n\nDeveloper tool"),
+                        Open::None,
+                    ));
+                }
+                list.sort_by(|a, b| a.label.cmp(&b.label));
+                list
+            }
+            3 => vec![
+                Entry::new(
+                    "Create backup · all modules",
+                    "Save Git identities, SSH files, and packages.",
+                    Open::Action(Action::Backup("all")),
+                ),
+                Entry::new(
+                    "Create backup · identities + SSH",
+                    "Save Git identities and SSH files.",
+                    Open::Action(Action::Backup("git,ssh")),
+                ),
+                Entry::new(
+                    "Create backup · packages",
+                    "Scan the installed software and save the package list.",
+                    Open::Action(Action::Backup("pkg")),
+                ),
+                Entry::new(
+                    "Restore an archive",
+                    "Enter a path to an existing archive.",
+                    Open::Restore,
+                ),
+            ],
+            4 => {
+                let mut list = vec![Entry::new(
+                    "Update Warden",
+                    "Install the latest Warden release.",
+                    Open::Action(Action::Update),
+                )];
+                if cfg!(target_os = "macos") {
+                    for sub in ["clean", "optimize", "analyze", "status"] {
+                        list.push(Entry::new(
+                            format!("Mole {sub}"),
+                            format!("Open Mole {sub} in the terminal."),
+                            Open::Action(Action::Mole(sub)),
+                        ));
+                    }
+                }
+                list
+            }
+            _ => MODES
+                .iter()
+                .map(|&mode| {
+                    Entry::new(
+                        format!("{} Mode · {mode}", marker(self.theme.mode == mode)),
+                        "Select the terminal background.",
+                        Open::Mode(mode),
+                    )
+                })
+                .chain(ACCENTS.iter().map(|&preset| {
+                    Entry::new(
+                        format!("{} Accent · {preset}", marker(self.theme.preset == preset)),
+                        "Select the accent color.",
+                        Open::Accent(preset),
+                    )
+                }))
+                .collect(),
+        };
+        self.apply_filter();
+    }
+
+    fn apply_filter(&mut self) {
+        let needle = self.filter.to_lowercase();
+        self.visible = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| needle.is_empty() || row.label.to_lowercase().contains(&needle))
+            .map(|(i, _)| i)
+            .collect();
+        self.cursor = self.cursor.min(self.visible.len().saturating_sub(1));
+    }
+
+    fn selected(&self) -> Option<&Entry> {
+        self.visible.get(self.cursor).map(|&i| &self.entries[i])
+    }
+
+    fn reload(&mut self, app: &App) -> Result<()> {
+        self.config = app.load()?;
+        self.rebuild();
+        Ok(())
+    }
+
+    fn open(&mut self, app: &App) -> Result<()> {
+        let Some(open) = self.selected().map(|row| row.open.clone()) else {
+            return Ok(());
+        };
+        match open {
+            Open::Section(section) => self.select_section(section),
+            Open::Action(action) => self.screen = Screen::Confirm(action),
+            Open::Restore => self.screen = Screen::Path(String::new()),
+            Open::Mode(_) | Open::Accent(_) => {
+                let mut next = self.theme;
+                match open {
+                    Open::Mode(mode) => next.mode = mode,
+                    Open::Accent(preset) => next.preset = preset,
+                    _ => unreachable!(),
+                }
+                if !app.dry {
+                    next.save(&app.home)?;
+                }
+                self.theme = next;
+                self.rebuild();
+            }
+            Open::None => {}
+        }
+        Ok(())
+    }
+
+    fn paste(&mut self, value: &str) {
+        // Treat pasted content as a single field. A newline cannot submit an action.
+        let text: String = value.chars().filter(|c| !c.is_control()).collect();
+        match &mut self.screen {
+            Screen::Filter => {
+                self.filter.push_str(&text);
+                self.cursor = 0;
+                self.apply_filter();
+            }
+            Screen::Path(path) => path.push_str(&text),
+            _ => {}
+        }
+    }
+
+    fn key(&mut self, app: &App, key: KeyEvent, too_small: bool) -> Result<Effect> {
+        use KeyCode::*;
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == Char('c') {
+            return Ok(Effect::Quit);
+        }
+        if too_small {
+            return Ok(if key.code == Char('q') {
+                Effect::Quit
+            } else {
+                Effect::None
+            });
+        }
+        match &mut self.screen {
+            Screen::Filter => match key.code {
+                Esc | Enter => self.screen = Screen::Browse,
+                Backspace => {
+                    self.filter.pop();
+                    self.cursor = 0;
+                    self.apply_filter();
+                }
+                Char(c) => self.paste(&c.to_string()),
+                _ => {}
+            },
+            Screen::Path(path) => match key.code {
+                Esc => self.screen = Screen::Browse,
+                Enter if !path.trim().is_empty() => {
+                    self.screen = Screen::Confirm(Action::Restore(std::mem::take(path)))
+                }
+                Backspace => {
+                    path.pop();
+                }
+                Char(c) if !c.is_control() => path.push(c),
+                _ => {}
+            },
+            Screen::Confirm(action) => match key.code {
+                Enter | Char('y') => return Ok(Effect::Run(action.clone())),
+                Esc | Char('n') => self.screen = Screen::Browse,
+                _ => {}
+            },
+            Screen::Result(_) => match key.code {
+                Char('q') => return Ok(Effect::Quit),
+                Esc | Enter => self.screen = Screen::Browse,
+                Down | Char('j') => {
+                    self.offset = self.offset.saturating_add(1).min(self.max_offset)
+                }
+                PageDown => self.offset = self.offset.saturating_add(10).min(self.max_offset),
+                Up | Char('k') => self.offset = self.offset.saturating_sub(1),
+                PageUp => self.offset = self.offset.saturating_sub(10),
+                End => self.offset = self.max_offset,
+                Home => self.offset = 0,
+                _ => {}
+            },
+            Screen::Busy => {}
+            Screen::Browse => match key.code {
+                Char('q') => return Ok(Effect::Quit),
+                Tab | Right | Char('l') => self.select_section((self.section + 1) % SECTIONS.len()),
+                BackTab | Left | Char('h') => {
+                    self.select_section((self.section + SECTIONS.len() - 1) % SECTIONS.len())
+                }
+                Char(c @ '1'..='6') => self.select_section(c as usize - '1' as usize),
+                Up | Char('k') => self.cursor = self.cursor.saturating_sub(1),
+                Down | Char('j') => {
+                    self.cursor = (self.cursor + 1).min(self.visible.len().saturating_sub(1))
+                }
+                Char('t') => self.select_section(5),
+                Char('/') if self.section != 5 => self.screen = Screen::Filter,
+                Esc if self.section == 5 => self.select_section(self.previous),
+                Esc => {
+                    self.filter.clear();
+                    self.apply_filter();
+                }
+                Char('r') => self.reload(app)?,
+                Char('s') if self.section == 2 => return Ok(Effect::Run(Action::Scan)),
+                Char('a') if self.section == 2 => self.screen = Screen::Confirm(Action::Apply),
+                Char('b') => self.screen = Screen::Confirm(Action::Backup("all")),
+                Enter => self.open(app)?,
+                _ => {}
+            },
+        }
+        Ok(Effect::None)
+    }
+}
+
+fn marker(on: bool) -> &'static str {
+    if on { "●" } else { "○" }
+}
+
+enum Effect {
+    None,
+    Quit,
+    Run(Action),
+}
+
+struct ScreenGuard;
+
+impl ScreenGuard {
+    fn enter() -> Result<Self> {
+        terminal::enable_raw_mode()?;
+        let guard = Self;
+        execute!(io::stdout(), EnterAlternateScreen, EnableBracketedPaste)?;
+        Ok(guard)
+    }
+}
+
+impl Drop for ScreenGuard {
+    fn drop(&mut self) {
+        let _ = execute!(
+            io::stdout(),
+            DisableBracketedPaste,
+            LeaveAlternateScreen,
+            Show
+        );
+        let _ = terminal::disable_raw_mode();
+    }
+}
+
+pub fn run(app: &App) -> Result<()> {
+    ensure!(
+        io::stdin().is_terminal() && io::stdout().is_terminal(),
+        "TUI requires an interactive terminal"
+    );
+    let mut guard = ScreenGuard::enter()?;
+    let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
+    let mut dashboard = Dashboard::new(app);
+    let mut operation: Option<Operation> = None;
+    loop {
+        let size = terminal.draw(|f| view::draw(f, app, &mut dashboard))?.area;
+        if let Some(current) = operation.as_mut() {
+            let result = match current.result() {
+                Ok(Some(result)) => Some(result),
+                Ok(None) => None,
+                Err(e) => Some(format!("{e:#}")),
+            };
+            if let Some(mut result) = result {
+                operation.take();
+                if let Err(e) = dashboard.reload(app) {
+                    result.push_str(&format!("\n{e:#}"));
+                }
+                dashboard.report(result);
+                continue;
+            }
+            if !event::poll(Duration::from_millis(150))? {
+                continue;
+            }
+        }
+        let too_small = size.width < MIN_WIDTH || size.height < MIN_HEIGHT;
+        let key = match event::read()? {
+            Event::Key(key) if key.kind == KeyEventKind::Press => key,
+            Event::Paste(value) if !too_small => {
+                dashboard.paste(&value);
+                continue;
+            }
+            _ => continue,
+        };
+        match dashboard.key(app, key, too_small) {
+            Err(e) => dashboard.report(format!("{e:#}")),
+            Ok(Effect::None) => {}
+            Ok(Effect::Quit) => return Ok(()),
+            Ok(Effect::Run(action)) if action.interactive() => {
+                drop(guard);
+                let result = action.command(app).and_then(|mut cmd| Ok(cmd.status()?));
+                println!("\nPress Enter to return to Warden.");
+                io::stdout().flush()?;
+                io::stdin().read_line(&mut String::new())?;
+                guard = ScreenGuard::enter()?;
+                terminal.clear()?;
+                let mut result = match result {
+                    Ok(status) if status.success() => "Command complete.".into(),
+                    Ok(status) => format!("Command failed ({status})."),
+                    Err(e) => format!("{e:#}"),
+                };
+                if let Err(e) = dashboard.reload(app) {
+                    result.push_str(&format!("\n{e:#}"));
+                }
+                dashboard.report(result);
+            }
+            Ok(Effect::Run(action)) => match action.command(app).and_then(Operation::start) {
+                Ok(child) => {
+                    operation = Some(child);
+                    dashboard.screen = Screen::Busy;
+                }
+                Err(e) => dashboard.report(format!("{e:#}")),
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reset_filter_on_section_change_and_guard_hidden_actions() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App {
+            home: dir.path().into(),
+            config_file: None,
+            dry: true,
+            no_color: false,
+        };
+        let mut model = Dashboard::new(&app);
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        model.key(&app, key(KeyCode::Char('/')), false).unwrap();
+        model.paste("packages\n");
+        model.key(&app, key(KeyCode::Enter), false).unwrap();
+        model.key(&app, key(KeyCode::Enter), false).unwrap();
+        assert_eq!(model.section, 2);
+        assert!(model.filter.is_empty());
+        assert!(matches!(
+            model.key(&app, key(KeyCode::Char('a')), true).unwrap(),
+            Effect::None
+        ));
+        assert!(matches!(model.screen, Screen::Browse));
+        model.key(&app, key(KeyCode::Char('t')), false).unwrap();
+        model.cursor = 2;
+        model.open(&app).unwrap();
+        assert_eq!(model.theme.mode, "light");
+        assert!(!dir.path().join(".warden").exists());
+        model.key(&app, key(KeyCode::Esc), false).unwrap();
+        assert_eq!(model.section, 2);
+    }
+}

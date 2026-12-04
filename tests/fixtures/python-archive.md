@@ -4,5 +4,4 @@ It contains synthetic non-key text, a fixture identity, one SSH host, an npm
 package, and a developer-tool entry. It intentionally reproduces Python's two
 copies of the same Git/SSH key pair. No real credentials are included.
 
-The Go test restores it twice, checks module contents and rewritten references,
-and asserts that only one key pair is stored. Python is not needed to run it.
+The Rust test restores this archive twice. It checks the module contents, the key references, and the number of stored key pairs.

@@ -12,11 +12,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          go-version-file: go.mod
-          cache: true
-      - run: test -z "$(gofmt -l cmd internal)"
+          components: rustfmt, clippy
+      - run: cargo fmt --all --check
       - run: make format test build
       - run: build/warden --help
       - run: bash tests/install.sh

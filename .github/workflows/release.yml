@@ -27,18 +27,23 @@ jobs:
     uses: ./.github/workflows/ci.yml
   package:
     needs: [version, gate]
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        platform: [darwin, linux]
-        arch: [amd64, arm64]
+        include:
+          - { platform: darwin, arch: arm64, runner: macos-latest, target: aarch64-apple-darwin }
+          - { platform: darwin, arch: amd64, runner: macos-latest, target: x86_64-apple-darwin }
+          - { platform: linux, arch: arm64, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { platform: linux, arch: amd64, runner: ubuntu-latest, target: x86_64-unknown-linux-musl }
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          go-version-file: go.mod
+          targets: ${{ matrix.target }}
+      - if: matrix.platform == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
       - run: bash scripts/release/package.sh '${{ matrix.platform }}' '${{ matrix.arch }}'
       - uses: actions/upload-artifact@v4
         with:
