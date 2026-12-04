@@ -73,6 +73,7 @@ struct Dashboard {
     theme: Theme,
     section: usize,
     previous: usize,
+    section_cursors: [usize; SECTIONS.len()],
     entries: Vec<Entry>,
     visible: Vec<usize>,
     cursor: usize,
@@ -97,6 +98,7 @@ impl Dashboard {
             theme: theme.unwrap_or_default(),
             section: 0,
             previous: 0,
+            section_cursors: [0; SECTIONS.len()],
             entries: vec![],
             visible: vec![],
             cursor: 0,
@@ -121,8 +123,9 @@ impl Dashboard {
         if section == 5 && self.section != 5 {
             self.previous = self.section;
         }
+        self.section_cursors[self.section] = self.visible.get(self.cursor).copied().unwrap_or(0);
         self.section = section;
-        self.cursor = 0;
+        self.cursor = self.section_cursors[section];
         self.filter.clear();
         self.screen = Screen::Browse;
         self.rebuild();
@@ -376,13 +379,27 @@ impl Dashboard {
                 Down | Char('j') => {
                     self.cursor = (self.cursor + 1).min(self.visible.len().saturating_sub(1))
                 }
+                Char(c @ ('m' | 'c')) if self.section == 5 => {
+                    let index = self.entries.iter().position(|entry| match entry.open {
+                        Open::Mode(mode) => c == 'm' && self.theme.mode == mode,
+                        Open::Accent(accent) => c == 'c' && self.theme.preset == accent,
+                        _ => false,
+                    });
+                    if let Some(index) = index {
+                        self.cursor = index;
+                    }
+                }
                 Char('t') => self.select_section(5),
                 Char('/') if self.section != 5 => self.screen = Screen::Filter,
-                Esc if self.section == 5 => self.select_section(self.previous),
-                Esc => {
+                Esc if !self.filter.is_empty() => {
                     self.filter.clear();
                     self.apply_filter();
                 }
+                Esc if self.section == 5 => self.select_section(self.previous),
+                Esc if self.section != 0 => self.select_section(0),
+                Esc => return Ok(Effect::Quit),
+                Home => self.cursor = 0,
+                End => self.cursor = self.visible.len().saturating_sub(1),
                 Char('r') => self.reload(app)?,
                 Char('s') if self.section == 2 => return Ok(Effect::Run(Action::Scan)),
                 Char('a') if self.section == 2 => self.screen = Screen::Confirm(Action::Apply),
@@ -529,8 +546,21 @@ mod tests {
         model.cursor = 2;
         model.open(&app).unwrap();
         assert_eq!(model.theme.mode, "light");
+        model.key(&app, key(KeyCode::Char('c')), false).unwrap();
+        assert!(matches!(
+            model.selected().unwrap().open,
+            Open::Accent("blue")
+        ));
+        model.key(&app, key(KeyCode::Char('m')), false).unwrap();
+        assert!(matches!(
+            model.selected().unwrap().open,
+            Open::Mode("light")
+        ));
         assert!(!dir.path().join(".warden").exists());
         model.key(&app, key(KeyCode::Esc), false).unwrap();
         assert_eq!(model.section, 2);
+        model.key(&app, key(KeyCode::Esc), false).unwrap();
+        assert_eq!(model.section, 0);
+        assert_eq!(model.selected().unwrap().label, "Browse packages");
     }
 }

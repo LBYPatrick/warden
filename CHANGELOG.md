@@ -4,6 +4,9 @@
 
 ### Changed
 
+- Match the Ashley dashboard layout. Add section tabs, grouped actions, and a shortcut bar that adapts to the terminal width.
+- Restore the previous list selection when returning to a section.
+
 - Port the command line and terminal dashboard to Rust. Use Cargo for builds, tests, and release packages.
 - Keep package inventories for managers that are unavailable during a scan.
 

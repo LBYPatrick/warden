@@ -33,9 +33,8 @@ struct Palette {
     surface: String,
     panel: String,
     accent: String,
-    foreground: String,
-    #[serde(rename = "accent-muted")]
-    selected: String,
+    #[serde(rename = "surface-lighten-2")]
+    border: String,
 }
 
 static PALETTES: LazyLock<BTreeMap<String, Palette>> = LazyLock::new(|| {
@@ -47,6 +46,9 @@ pub(super) struct Styles {
     pub bar: Style,
     pub heading: Style,
     pub selected: Style,
+    pub muted: Style,
+    pub border: Style,
+    pub key: Style,
 }
 
 fn read(path: &Path) -> Result<Map<String, Value>> {
@@ -82,39 +84,76 @@ impl Theme {
         crate::write_atomic(&path, &bytes, 0o600)
     }
 
+    pub fn swatch(self, preset: &str, plain: bool, style: Style) -> Style {
+        if plain {
+            return style;
+        }
+        let mode = if self.mode == "light" {
+            "light"
+        } else {
+            "dark"
+        };
+        let color = &PALETTES[&format!("{mode}-{preset}")].accent;
+        style.fg(color.parse::<Color>().expect("embedded accent"))
+    }
+
     pub fn styles(self, plain: bool) -> Styles {
-        let plain_style = Style::default();
-        let bold = plain_style.add_modifier(Modifier::BOLD);
+        let base = Style::default();
+        let bold = base.add_modifier(Modifier::BOLD);
+        let dim = base.add_modifier(Modifier::DIM);
         if plain {
             return Styles {
-                base: plain_style,
-                bar: plain_style,
+                base,
+                bar: base,
                 heading: bold,
-                selected: bold,
+                selected: bold.add_modifier(Modifier::REVERSED),
+                muted: dim,
+                border: dim,
+                key: bold,
             };
         }
-        let mode = if self.mode == "clear" {
-            "dark"
-        } else {
-            self.mode
-        };
+        let light = self.mode == "light";
+        let mode = if light { "light" } else { "dark" };
         let p = &PALETTES[&format!("{mode}-{}", self.preset)];
         let color = |hex: &str| hex.parse::<Color>().expect("embedded palette color");
-        let title = bold.fg(color(&p.accent));
+        let accent = color(&p.accent);
         if self.mode == "clear" {
             return Styles {
-                base: plain_style,
-                bar: plain_style,
-                heading: title,
-                selected: title.add_modifier(Modifier::UNDERLINED),
+                base,
+                bar: base,
+                heading: bold,
+                selected: bold.fg(accent),
+                muted: dim,
+                border: dim,
+                key: base.fg(accent),
             };
         }
-        let base = plain_style.fg(color(&p.foreground)).bg(color(&p.surface));
+        // Ashley mixes text and selection colors with the active surface.
+        let bg = color(&p.surface);
+        let contrast = if light {
+            Color::Rgb(0, 0, 0)
+        } else {
+            Color::Rgb(255, 255, 255)
+        };
+        let mix = |front: Color, amount: u32| {
+            let (Color::Rgb(r, g, b), Color::Rgb(x, y, z)) = (front, bg) else {
+                unreachable!()
+            };
+            let blend = |a: u8, b: u8| {
+                ((u32::from(a) * amount + u32::from(b) * (100 - amount)) / 100) as u8
+            };
+            Color::Rgb(blend(r, x), blend(g, y), blend(b, z))
+        };
+        let base = base.fg(mix(contrast, 87)).bg(bg);
+        let bar = base.bg(color(&p.panel));
         Styles {
             base,
-            bar: base.bg(color(&p.panel)),
-            heading: title,
-            selected: base.bg(color(&p.selected)).add_modifier(Modifier::BOLD),
+            bar,
+            heading: base.add_modifier(Modifier::BOLD),
+            muted: base.fg(mix(contrast, 60)),
+            border: base.fg(color(&p.border)),
+            selected: base.bg(mix(accent, 20)).add_modifier(Modifier::BOLD),
+            key: bar.fg(accent),
         }
     }
 }

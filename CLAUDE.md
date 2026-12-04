@@ -6,7 +6,7 @@ Native Rust system descriptor and identity switcher. Use Ashley at `../ashley` a
 
 - `src/main.rs` and `src/cli.rs`: entry point and command dispatch; launch TUI on an interactive bare invocation, help otherwise.
 - `src/config.rs`, `src/identity.rs`, `src/packages.rs`, `src/archive.rs`, and `src/update.rs` contain the corresponding system operations.
-- `src/tui.rs` and `src/tui/`: Ratatui dashboard, Ashley light/dark palettes, saved accent settings, responsive sidebar navigation and details.
+- `src/tui.rs` and `src/tui/`: Ratatui dashboard, Ashley light/dark palettes, saved accent settings, horizontal section tabs and responsive detail panels.
 - `scripts/migrate-python.sh`: migrate and back up legacy launchers without invoking their runtimes; tested by `tests/migrate.sh`.
 - `scripts/install.sh`: checksum-verified, version-pinned release installer with automatic legacy launcher migration.
 - `scripts/release/package.sh`: release packages for darwin/linux × arm64/amd64.

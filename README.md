@@ -65,7 +65,9 @@ With redirected input/output, bare `warden` prints help. `warden tui` requires a
 
 ## Dashboard
 
-The TUI has Overview, Identities, Packages, Archives, Maintenance, and Settings sections. Wide terminals show selection details beside the list; narrow terminals use a compact layout.
+The top row shows the current section. Use the numbered tabs to switch sections.
+Overview groups identity and package actions under Workspace and backup actions under Archives.
+Wide terminals also show a configuration summary. The shortcut bar shows the keys for the current screen.
 
 | Key | Action |
 |---|---|
@@ -79,7 +81,9 @@ The TUI has Overview, Identities, Packages, Archives, Maintenance, and Settings 
 | `s` in Packages | Scan installed packages |
 | `a` in Packages | Review and apply configuration |
 | `b` | Review a full backup |
-| Esc | Cancel, clear filter, or return from a result |
+| Esc | Close the current screen or filter. Return to Overview from a section. Exit from Overview. |
+| Home / End | Select the first or last entry |
+| `m` / `c` in Settings | Select the current appearance mode or accent color |
 | `q` / Ctrl-C | Quit |
 
 Identity switches, package application, restores, backups, updates, and maintenance actions have a review screen. Restore accepts an archive path, including spaces. Operations show their result or error in a scrollable panel. Start with `warden --dry-run` to preview actions.
