@@ -70,13 +70,6 @@ pub struct App {
 }
 
 impl App {
-    pub fn heading(&self, title: &str) {
-        if self.no_color {
-            println!("Warden / {title}");
-        } else {
-            println!("\x1b[1;38;2;74;158;255mWarden\x1b[0m / {title}");
-        }
-    }
     pub fn expand(&self, path: &str) -> PathBuf {
         let p = Path::new(path);
         p.strip_prefix("~")
@@ -114,7 +107,7 @@ impl App {
     pub fn save(&self, config: &Config) -> Result<()> {
         let path = self.config_path();
         if self.dry {
-            println!("Would save {}", path.display());
+            self.field("Would save", &path.display().to_string());
             return Ok(());
         }
         let mut bytes = serde_json::to_vec_pretty(config)?;

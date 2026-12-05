@@ -2,6 +2,7 @@ mod archive;
 mod cli;
 mod config;
 mod identity;
+mod output;
 mod packages;
 mod tui;
 mod update;
@@ -17,10 +18,12 @@ fn truthy(name: &str) -> bool {
 }
 
 fn main() -> ExitCode {
+    // Terminate quietly when a pipeline consumer closes its input early.
+    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
     match cli::run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("warden: {e:#}");
+            output::error(&format!("{e:#}"));
             let code = e
                 .downcast_ref::<packages::ChildFailure>()
                 .map_or(1, |e| e.code);

@@ -79,74 +79,95 @@ impl Options {
     }
 }
 
+// The same command descriptions appear in the overview and in command help.
 const COMMANDS: &[(&str, &str, &str)] = &[
     ("tui", "", "Open the interactive dashboard."),
-    (
-        "id",
-        "<list|show|switch>",
-        "Inspect or apply global Git identities.",
-    ),
+    ("id", "COMMAND", "List, inspect, and switch Git identities."),
     (
         "id list",
         "[--names | --json]",
-        "List configured identities.",
+        "List the identities in your configuration.",
     ),
     (
         "id show",
         "[NAME] [--json]",
-        "Show the global Git settings or a configured identity.",
+        "Inspect the current Git settings or a saved identity.",
     ),
-    ("id switch", "NAME", "Apply a configured identity."),
+    (
+        "id switch",
+        "NAME",
+        "Apply a saved identity to your global Git configuration.",
+    ),
     (
         "pkg",
-        "<scan|apply|install|deps>",
-        "Manage system packages and developer tools.",
+        "COMMAND",
+        "Manage installed packages and developer tools.",
     ),
     (
         "pkg scan",
         "",
-        "Save installed packages and developer tools.",
+        "Save an inventory of installed packages and tools.",
     ),
     (
         "pkg apply",
-        "[-f, --force]",
-        "Install configured packages. Use --force to reinstall them.",
+        "[--force]",
+        "Install the packages and tools in your configuration.",
     ),
     (
         "pkg install",
-        "MANAGER:PACKAGE ... [--save] [--any] [--force]",
-        "Install packages and developer tools.",
+        "MANAGER:PACKAGE ...",
+        "Install selected packages or developer tools.",
     ),
     (
         "pkg deps",
         "[-o FILE]",
         "Export Homebrew dependencies as JSON.",
     ),
-    (
-        "backup",
-        "[-m MODULES] [-o FILE] [--include-missing] [--skip-scan]",
-        "Create a portable archive. Use git, ssh, pkg, or all.",
-    ),
+    ("backup", "[OPTIONS]", "Create a portable archive."),
     (
         "restore",
         "ARCHIVE [-m MODULES]",
-        "Merge selected archive modules into the local configuration.",
+        "Merge an archive into your local configuration.",
     ),
     (
         "update",
         "[VERSION]",
-        "Install the latest binary release or a specified version.",
+        "Install the latest release or a specific version.",
     ),
-    (
-        "mole",
-        "<clean|optimize|analyze|status>",
-        "Run Mole on macOS.",
-    ),
+    ("mole", "COMMAND", "Run macOS maintenance with Mole."),
     ("mole analyze", "[PATH]", "Inspect disk usage."),
     ("mole clean", "[--dry-run]", "Clean the system."),
     ("mole optimize", "[--dry-run]", "Optimize the system."),
     ("mole status", "[--json]", "Show system status."),
 ];
+
+fn command_options(cmd: &str) -> &'static [(&'static str, &'static str)] {
+    const MODULES: (&str, &str) = (
+        "-m MODULES",
+        "Choose git, ssh, pkg, or all. Separate modules with commas.",
+    );
+    const JSON: (&str, &str) = ("--json", "Print JSON.");
+    match cmd {
+        "id list" => &[("--names", "Print one identity name per line."), JSON],
+        "id show" | "mole status" => &[JSON],
+        "pkg apply" => &[(
+            "-f, --force",
+            "Reinstall packages that are already present.",
+        )],
+        "pkg deps" => &[(
+            "-o FILE",
+            "Write JSON to FILE. The default is standard output.",
+        )],
+        "backup" => &[
+            MODULES,
+            ("-o FILE", "Write the archive to FILE."),
+            ("--skip-scan", "Use the saved package inventory."),
+            ("--include-missing", "Keep SSH hosts with missing keys."),
+        ],
+        "restore" => &[MODULES],
+        _ => &[],
+    }
+}
 
 fn help(app: &App, path: &[&str], any: bool) -> Result<()> {
     let depth = if matches!(path.first(), Some(&("id" | "pkg" | "mole"))) {
@@ -161,22 +182,66 @@ fn help(app: &App, path: &[&str], any: bool) -> Result<()> {
     if key == "pkg install" {
         return packages::help(app, any);
     }
+
     if key.is_empty() {
-        app.heading("Help");
-        println!("\nUsage: warden [command] [options]\n");
-        for (cmd, options, about) in COMMANDS {
-            if !cmd.starts_with("mole") || cfg!(target_os = "macos") {
-                println!("  {cmd} {options}\n      {about}");
-            }
+        app.heading("Command guide");
+        app.note("Usage: warden [command] [options]");
+        app.section("Workspace");
+        for &(cmd, _, about) in COMMANDS
+            .iter()
+            .filter(|(cmd, _, _)| matches!(*cmd, "tui" | "id" | "pkg"))
+        {
+            app.field(cmd, about);
+        }
+        app.section("Archives and maintenance");
+        for &(cmd, _, about) in COMMANDS.iter().filter(|(cmd, _, _)| {
+            matches!(*cmd, "backup" | "restore" | "update")
+                || (*cmd == "mole" && cfg!(target_os = "macos"))
+        }) {
+            app.field(cmd, about);
         }
     } else {
-        let (cmd, options, about) = COMMANDS
+        let &(cmd, args, about) = COMMANDS
             .iter()
             .find(|(cmd, _, _)| *cmd == key)
             .with_context(|| format!("unknown command {key:?}"))?;
-        println!("Usage: warden {cmd} {options}\n\n{about}");
+        app.heading(cmd);
+        app.note(about);
+        app.note(format!("Usage: warden {cmd} {args}").trim_end());
+        if args == "COMMAND" {
+            app.section("Commands");
+            for &(child, _, about) in COMMANDS {
+                if child
+                    .split_once(' ')
+                    .is_some_and(|(parent, _)| parent == cmd)
+                {
+                    app.field(child, about);
+                }
+            }
+        }
+        let options = command_options(cmd);
+        if !options.is_empty() {
+            app.section("Command options");
+            for (flag, about) in options {
+                app.field(flag, about);
+            }
+        }
     }
-    println!("\nGlobal options: -c PATH  --dry-run  --no-color  --help  --version");
+
+    app.section("Global options");
+    for (flag, about) in [
+        ("-c, --config PATH", "Use the configuration at PATH."),
+        ("--dry-run", "Preview changes."),
+        ("--no-color", "Disable terminal colors."),
+        ("-h, --help", "Show help for a command."),
+        ("-v, --version", "Print the installed version."),
+    ] {
+        app.field(flag, about);
+    }
+    if key.is_empty() {
+        app.section("Command help");
+        app.note("Run warden COMMAND --help, for example warden pkg --help.");
+    }
     Ok(())
 }
 
@@ -221,8 +286,15 @@ pub fn run() -> Result<()> {
         }
         ["id", "switch", target] => identity::switch(&app, target),
         ["pkg", "scan"] => {
-            app.save(&packages::scan(&app)?)?;
-            println!("Package snapshot ready");
+            app.heading("Package inventory");
+            let config = packages::scan(&app)?;
+            app.save(&config)?;
+            if app.dry {
+                app.success("Preview complete. No inventory was saved.");
+            } else {
+                app.success("Package inventory saved.");
+                app.field("Configuration", &app.config_path().display().to_string());
+            }
             Ok(())
         }
         ["pkg", "apply"] => packages::apply(&app, o.force),

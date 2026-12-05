@@ -109,6 +109,7 @@ pub(super) fn tool_installed(t: &Tool) -> bool {
 }
 pub fn scan(app: &App) -> Result<Config> {
     let mut config = app.load()?;
+    app.section("Package inventory");
     for m in MANAGERS {
         if !m.available_on_host() || lookup(m.binary()).is_none() {
             continue;
@@ -118,7 +119,12 @@ pub fn scan(app: &App) -> Result<Config> {
             Err(_) if cfg!(target_os = "linux") && m.name == "cask" => continue,
             Err(e) => return Err(e).with_context(|| format!("scan {}", m.name)),
         };
-        println!("  {:22} {} packages", m.name, pkgs.len());
+        let unit = if pkgs.len() == 1 {
+            "package"
+        } else {
+            "packages"
+        };
+        app.field(m.name, &format!("{} {unit}", pkgs.len()));
         if pkgs.is_empty() {
             if let Some(sections) = config.packages.get_mut(m.key) {
                 sections.remove(m.section);
@@ -145,6 +151,12 @@ pub fn scan(app: &App) -> Result<Config> {
     );
     config.tools.sort();
     config.tools.dedup();
+    let tools = if config.tools.is_empty() {
+        "None".to_owned()
+    } else {
+        config.tools.join(", ")
+    };
+    app.field("Developer tools", &tools);
     Ok(config)
 }
 #[cfg(test)]

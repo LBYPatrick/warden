@@ -69,7 +69,7 @@ fn ensure_brew(app: &App) -> Result<()> {
         return Ok(());
     }
     if app.dry {
-        println!("Would set up Homebrew");
+        app.field("Would set up", "Homebrew");
         return Ok(());
     }
     script(
@@ -99,7 +99,7 @@ fn bootstrap(app: &App, m: &Manager) -> Result<()> {
         _ => return Ok(()),
     };
     if app.dry {
-        println!("Would set up {}", m.name);
+        app.field("Would set up", m.name);
         return Ok(());
     }
     live(&args, 10)
@@ -119,15 +119,16 @@ fn install_args(m: &Manager, force: bool) -> Vec<&str> {
 #[derive(Default)]
 struct Outcome {
     installed: usize,
+    planned: usize,
     skipped: usize,
     failed: Vec<String>,
     saved: BTreeMap<String, BTreeSet<String>>,
 }
 impl Outcome {
-    fn success(&mut self, mgr: &str, pkg: &str, already: bool) {
+    fn success(&mut self, app: &App, mgr: &str, pkg: &str, already: bool) {
         if already {
             self.skipped += 1;
-            println!("Already installed  {mgr}:{pkg}")
+            app.field("Already present", pkg);
         } else {
             self.installed += 1
         }
@@ -136,6 +137,11 @@ impl Outcome {
             .or_default()
             .insert(pkg.to_owned());
     }
+    fn preview(&mut self, app: &App, pkg: &str) {
+        self.planned += 1;
+        app.field("Would install", pkg);
+    }
+
     fn fail(&mut self, mgr: &str, pkg: &str) {
         self.failed.push(format!("{mgr}:{pkg}"))
     }
@@ -147,36 +153,39 @@ fn install_tools(app: &App, pkgs: &BTreeSet<String>, force: bool, result: &mut O
             .find(|t| t.name == name)
             .expect("validated tool");
         if !force && tool_installed(t) {
-            result.success("tool", name, true);
+            result.success(app, "tool", name, true);
             continue;
         }
         if app.dry {
-            println!("Would install  tool:{name}");
+            result.preview(app, name);
             continue;
         }
+        app.field("Installing", name);
         let setup = if t.name == "android-tools" && cfg!(target_os = "macos") {
             ensure_brew(app)
         } else {
             Ok(())
         };
         match setup.and_then(|()| script(t.script)) {
-            Ok(()) => result.success("tool", name, false),
+            Ok(()) => result.success(app, "tool", name, false),
             Err(e) => {
-                eprintln!("{e:#}");
+                app.warning(&format!("{name}: {e:#}"));
                 result.fail("tool", name);
             }
         }
     }
 }
 
-fn apt_cache() -> Option<BTreeSet<String>> {
+fn apt_cache(app: &App) -> Option<BTreeSet<String>> {
     if let Err(e) = live(&["sudo", "apt-get", "update", "-qq"], 10) {
-        eprintln!("APT index refresh failed. Using the existing cache. {e:#}");
+        app.warning(&format!(
+            "APT index refresh failed. Using the existing cache. {e:#}"
+        ));
     }
     match capture(&["apt-cache", "pkgnames"]) {
         Ok(s) if !s.trim().is_empty() => Some(s.split_whitespace().map(str::to_owned).collect()),
         _ => {
-            eprintln!("APT cache unavailable. Trying the requested packages.");
+            app.warning("APT cache unavailable. Trying the requested packages.");
             None
         }
     }
@@ -202,7 +211,7 @@ fn install_group(
     let mut todo = Vec::new();
     for p in pkgs {
         if current.contains(id(m.name, p)) {
-            result.success(m.name, p, true)
+            result.success(app, m.name, p, true)
         } else {
             todo.push(p.as_str())
         }
@@ -212,19 +221,18 @@ fn install_group(
     }
     bootstrap(app, m)?;
     if app.dry {
-        for p in todo {
-            println!("Would install  {}:{p}", m.name);
-        }
+        result.planned += todo.len();
+        app.field("Would install", &todo.join(", "));
         return Ok(());
     }
     if m.name == "apt"
-        && let Some(cache) = apt_cache()
+        && let Some(cache) = apt_cache(app)
     {
         todo.retain(|p| {
             if cache.contains(apt_name(p)) {
                 true
             } else {
-                eprintln!("Unavailable  {p}");
+                app.warning(&format!("APT cannot find {p}."));
                 result.fail("apt", p);
                 false
             }
@@ -237,22 +245,23 @@ fn install_group(
     if matches!(m.name, "apt" | "brew" | "cask") && todo.len() > 1 {
         let mut cmd = base.clone();
         cmd.extend(&todo);
+        app.field("Installing", &todo.join(", "));
         if live(&cmd, 20).is_ok() {
             for p in todo {
-                result.success(m.name, p, false)
+                result.success(app, m.name, p, false)
             }
             return Ok(());
         }
-        eprintln!("Bulk install failed. Retrying each package.");
+        app.warning("Group installation failed. Retrying each package.");
     }
     for p in todo {
         let mut cmd = base.clone();
         cmd.push(id(m.name, p));
-        println!("Installing  {}:{p}", m.name);
+        app.field("Installing", p);
         match live(&cmd, 10) {
-            Ok(()) => result.success(m.name, p, false),
+            Ok(()) => result.success(app, m.name, p, false),
             Err(e) => {
-                eprintln!("{e:#}");
+                app.warning(&format!("{p}: {e:#}"));
                 result.fail(m.name, p)
             }
         }
@@ -264,11 +273,25 @@ pub fn install(app: &App, specs: &[String], force: bool, save: bool, any: bool) 
     if save {
         app.load()?;
     }
+    app.heading(if app.dry {
+        "Package preview"
+    } else {
+        "Install packages"
+    });
+    if groups.is_empty() {
+        app.note("No packages or tools to install for this platform.");
+        return Ok(());
+    }
     let mut result = Outcome::default();
     for (name, pkgs) in groups {
+        app.section(if name == "tool" {
+            "Developer tools"
+        } else {
+            &name
+        });
         if let Some(m) = manager(&name) {
             if let Err(e) = install_group(app, m, &pkgs, force, &mut result) {
-                eprintln!("{e:#}");
+                app.warning(&format!("{e:#}"));
                 for p in &pkgs {
                     if !result.saved.get(&name).is_some_and(|s| s.contains(p)) {
                         result.fail(&name, p)
@@ -279,6 +302,7 @@ pub fn install(app: &App, specs: &[String], force: bool, save: bool, any: bool) 
             install_tools(app, &pkgs, force, &mut result)
         }
     }
+    app.section("Summary");
     if save && !app.dry && !result.saved.is_empty() {
         let mut config = app.load()?;
         for (name, mut values) in result.saved {
@@ -296,13 +320,26 @@ pub fn install(app: &App, specs: &[String], force: bool, save: bool, any: bool) 
             *dest = values.into_iter().collect();
         }
         app.save(&config)?;
+        app.field("Saved to", &app.config_path().display().to_string());
+    } else if save && app.dry {
+        app.field("Would save to", &app.config_path().display().to_string());
     }
-    println!(
-        "{} installed · {} already present · {} failed",
-        result.installed,
-        result.skipped,
-        result.failed.len()
-    );
+    let (count, action) = if app.dry {
+        (result.planned, "to install")
+    } else {
+        (result.installed, "installed")
+    };
+    let summary = format!("{count} {action} · {} already present", result.skipped);
+    if result.failed.is_empty() && !app.dry {
+        app.success(&summary);
+    } else if result.failed.is_empty() {
+        app.field("Plan", &summary);
+    } else {
+        app.field(
+            "Result",
+            &format!("{summary} · {} failed", result.failed.len()),
+        );
+    }
     ensure!(
         result.failed.is_empty(),
         "installation failed: {}",
@@ -330,14 +367,14 @@ pub fn apply(app: &App, force: bool) -> Result<()> {
 pub fn deps(app: &App, output: Option<&str>) -> Result<()> {
     let raw = capture(&["brew", "deps", "--installed", "--for-each"])?;
     let leaves = capture(&["brew", "leaves"]).unwrap_or_else(|e| {
-        eprintln!("Could not read Homebrew leaves. {e:#}");
+        app.warning(&format!("Could not read Homebrew leaves. {e:#}"));
         String::new()
     });
     let all_leaves: BTreeSet<_> = leaves.split_whitespace().collect();
     let casks = capture(&["brew", "list", "--cask", "-1"])
         .and_then(|s| parse("cask", &s))
         .unwrap_or_else(|e| {
-            eprintln!("Could not read Homebrew casks. {e:#}");
+            app.warning(&format!("Could not read Homebrew casks. {e:#}"));
             BTreeSet::new()
         });
     let mut formulae = BTreeMap::new();
@@ -355,10 +392,14 @@ pub fn deps(app: &App, output: Option<&str>) -> Result<()> {
     let data = json!({"formulae":formulae,"leaves":leaves,"casks":casks,"summary":{"total_formulae":formulae.len(),"total_casks":casks.len(),"leaves":leaves.len(),"dependencies_only":formulae.len()-leaves.len()}});
     let text = format!("{}\n", serde_json::to_string_pretty(&data)?);
     if let Some(path) = output {
+        app.heading("Homebrew dependencies");
+        app.field("Formulae", &formulae.len().to_string());
+        app.field("Casks", &casks.len().to_string());
         if app.dry {
-            println!("Would write  {path}");
+            app.field("Would write", path);
         } else {
             write_atomic(&app.expand(path), text.as_bytes(), 0o600)?;
+            app.success(&format!("Wrote {path}"));
         }
     } else {
         print!("{text}")
@@ -389,10 +430,9 @@ pub fn mole(app: &App, args: &[String], json: bool) -> Result<()> {
     }
     if lookup("mo").is_none() {
         if app.dry {
-            println!(
-                "Would set up Mole via Homebrew\nWould run  {}",
-                cmd.join(" ")
-            );
+            app.heading("Mole preview");
+            app.field("Would install", "Mole via Homebrew");
+            app.field("Would run", &cmd.join(" "));
             return Ok(());
         }
         ensure_brew(app)?;
@@ -400,29 +440,43 @@ pub fn mole(app: &App, args: &[String], json: bool) -> Result<()> {
     }
     live(&cmd, 0)
 }
-pub fn help(_app: &App, any: bool) -> Result<()> {
-    println!("Usage  warden pkg install MANAGER:PKG [MANAGER:PKG ...]");
-    for m in MANAGERS.iter().filter(|m| any || m.available_on_host()) {
-        println!(
-            "  {:22} {}",
-            m.name,
-            if lookup(m.binary()).is_some() {
-                "available"
-            } else {
-                "not installed"
-            }
-        );
+pub fn help(app: &App, any: bool) -> Result<()> {
+    app.heading("Install packages");
+    app.note("Usage: warden pkg install MANAGER:PACKAGE ...");
+    app.section("Package managers");
+    let (available, missing): (Vec<_>, Vec<_>) = MANAGERS
+        .iter()
+        .filter(|m| any || m.available_on_host())
+        .partition(|m| lookup(m.binary()).is_some());
+    for (label, managers) in [("Available", available), ("Missing", missing)] {
+        if !managers.is_empty() {
+            let names = managers.iter().map(|m| m.name).collect::<Vec<_>>();
+            app.field(label, &names.join(", "));
+        }
     }
-    println!(
-        "  {:22} {}",
-        "tool",
-        TOOLS
-            .iter()
-            .filter(|t| t.name != "xcode" || cfg!(target_os = "macos"))
-            .map(|t| t.name)
-            .collect::<Vec<_>>()
-            .join(", ")
-    );
-    println!("Options  --save  --any  -f, --force  --dry-run  -c PATH  --no-color");
+    app.section("Developer tools");
+    let tools = TOOLS
+        .iter()
+        .filter(|t| t.name != "xcode" || cfg!(target_os = "macos"))
+        .map(|t| t.name)
+        .collect::<Vec<_>>();
+    app.field("tool:NAME", &tools.join(", "));
+    app.section("Examples");
+    app.note("warden pkg install --save cargo:ripgrep");
+    app.note("warden pkg install --dry-run tool:rustup");
+    app.section("Options");
+    for (flag, description) in [
+        ("--save", "Add successful selections to the configuration."),
+        (
+            "-f, --force",
+            "Reinstall existing packages where supported.",
+        ),
+        ("--any", "Allow managers for other platforms."),
+        ("--dry-run", "Preview the installation."),
+        ("-c PATH", "Use a specific configuration file."),
+        ("--no-color", "Use plain terminal output."),
+    ] {
+        app.field(flag, description);
+    }
     Ok(())
 }

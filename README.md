@@ -199,7 +199,9 @@ Mole is installed through Homebrew if needed. `mole clean --dry-run` and `mole o
 
 ### Global options and mirrors
 
-`-c PATH`, `--dry-run`, and `--no-color` work before or after subcommands. `--version` reports the embedded binary version. Piped CLI output is plain text; `NO_COLOR` and truthy `WARDEN_NO_COLOR` disable color.
+`-c PATH`, `--dry-run`, and `--no-color` work before or after subcommands. `--version` reports the embedded binary version. The command line uses your dashboard accent for headings. Fields wrap to fit the terminal. Redirected output keeps long paths on one line.
+
+Piped CLI output is plain text; `NO_COLOR` and truthy `WARDEN_NO_COLOR` disable color.
 
 `WARDEN_USE_CN=1` enables the existing Homebrew, Rust, Node/npm, PyPI, and GitHub mirror mappings for downloads and installations. Use `1`, `true`, or `yes` to enable a flag. Pass environment settings to the installer side of a pipe:
 

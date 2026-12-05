@@ -22,6 +22,17 @@ use crate::{App, Config};
 use operation::{Action, Operation};
 use theme::{ACCENTS, MODES, Theme};
 
+pub(crate) fn accent_rgb(home: &std::path::Path) -> (u8, u8, u8) {
+    let theme = Theme::load(home).unwrap_or_default();
+    match theme
+        .swatch(theme.preset, false, ratatui::style::Style::default())
+        .fg
+    {
+        Some(ratatui::style::Color::Rgb(r, g, b)) => (r, g, b),
+        _ => unreachable!("embedded palette contains RGB colors"),
+    }
+}
+
 const SECTIONS: [&str; 6] = [
     "Overview",
     "Identities",

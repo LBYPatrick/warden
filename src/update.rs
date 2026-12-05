@@ -64,8 +64,11 @@ pub fn run(app: &App, pin: Option<&str>) -> Result<()> {
         pin.is_none_or(|v| pattern.is_match(v)),
         "invalid release version. Use X.Y.Z."
     );
+    app.heading(if app.dry { "Update preview" } else { "Update" });
+    app.field("Current version", crate::VERSION.trim());
     if app.dry {
-        println!("Would install Warden {}", pin.unwrap_or("latest"));
+        app.field("Target version", pin.unwrap_or("Latest published release"));
+        app.note("Dry run complete. No release was downloaded.");
         return Ok(());
     }
     let repo = env::var("WARDEN_REPO").unwrap_or_else(|_| "LBYPatrick/warden".into());
@@ -73,6 +76,7 @@ pub fn run(app: &App, pin: Option<&str>) -> Result<()> {
         Regex::new(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")?.is_match(&repo),
         "invalid WARDEN_REPO"
     );
+    app.field("Repository", &repo);
     let agent = ureq::AgentBuilder::new()
         .timeout(Duration::from_secs(120))
         .build();
@@ -113,12 +117,15 @@ pub fn run(app: &App, pin: Option<&str>) -> Result<()> {
         ""
     };
     let url = format!("{mirror}https://github.com/{repo}/releases/download/v{version}/{name}");
+    app.field("Target version", &version);
+    app.field("Download", &name);
     let data = fetch(&agent, &url, MAX_ARCHIVE)?;
     let checksum = fetch(&agent, &format!("{url}.sha256"), 1024)?;
     let binary = extract(&data, std::str::from_utf8(&checksum)?, &name)?;
     let dest = env::current_exe()?.canonicalize()?;
     install(&dest, &binary, &version)?;
-    println!("Updated to {version}");
+    app.field("Executable", &dest.display().to_string());
+    app.success(&format!("Installed Warden {version}."));
     Ok(())
 }
 

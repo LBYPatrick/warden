@@ -86,3 +86,20 @@ fn contextual_help_accepts_command_operands() {
         assert!(String::from_utf8_lossy(&output.stdout).contains("Usage: warden"));
     }
 }
+
+#[test]
+fn redirected_output_preserves_long_values_and_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = format!("/keys/{}.pub", "a".repeat(150));
+    fs::write(
+        dir.path().join("warden.jsonc"),
+        format!("{{work:{{signing_key:'{key}'}}}}"),
+    )
+    .unwrap();
+    let out = run(&dir, &["id", "show", "work"]);
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(out.status.success());
+    assert!(text.contains(&key));
+    assert!(!text.contains('\x1b'));
+    assert_eq!(run(&dir, &["id", "list", "--names"]).stdout, b"work\n");
+}

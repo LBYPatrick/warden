@@ -115,7 +115,9 @@ pub(super) fn collect(app: &App, files: &mut Files, reference: &str) -> Result<S
     let material = PairMaterial::read([private.as_deref(), public.as_deref()])
         .with_context(|| format!("Check key pair {reference}"))?;
     let Some(id) = material.archive_id() else {
-        println!("  Missing key             {reference}");
+        app.warning(&format!(
+            "Missing key file {reference}. Keeping the reference."
+        ));
         return Ok(reference.to_owned());
     };
     let hash: String = id[..12].iter().map(|b| format!("{b:02x}")).collect();

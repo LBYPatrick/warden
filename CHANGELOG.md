@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Group command help, identity settings, package plans, and archive reports. Use the dashboard accent for terminal headings.
+
 - Match the Ashley dashboard layout. Add section tabs, grouped actions, and a shortcut bar that adapts to the terminal width.
 - Restore the previous list selection when returning to a section.
 

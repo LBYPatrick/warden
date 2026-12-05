@@ -70,25 +70,28 @@ pub fn list(app: &App, names: bool, json: bool) -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&ids)?);
         return Ok(());
     }
-    if !names {
-        app.heading("Identities");
-    }
-    if ids.is_empty() && !names {
-        println!(
-            "No identities. Add an identity to {}",
-            app.config_path().display()
-        );
-    }
-    for (key, id) in ids {
-        if names {
+    if names {
+        for key in ids.keys() {
             println!("{key}");
-        } else {
-            println!(
-                "  {key:22} {} <{}>",
-                id.get("name").map_or("", String::as_str),
-                id.get("email").map_or("", String::as_str)
-            );
         }
+        return Ok(());
+    }
+    app.heading("Git identities");
+    if ids.is_empty() {
+        app.note("No identities configured.");
+        app.field("Configuration", &app.config_path().display().to_string());
+        return Ok(());
+    }
+    app.section("Configured identities");
+    for (key, id) in ids {
+        let name = id.get("name").map(String::as_str).unwrap_or("");
+        let email = id.get("email").map(String::as_str).unwrap_or("");
+        let author = match (name.is_empty(), email.is_empty()) {
+            (false, false) => format!("{name} <{email}>"),
+            (false, true) => name.into(),
+            _ => email.into(),
+        };
+        app.field(&key, &author);
     }
     Ok(())
 }
@@ -119,9 +122,55 @@ pub fn show(app: &App, target: Option<&str>, json: bool) -> Result<()> {
     if json {
         println!("{}", serde_json::to_string_pretty(&fields)?);
     } else {
-        app.heading(&title);
-        for (key, v) in fields {
-            println!("  {key:22} {}", if v.is_empty() { "(not set)" } else { &v });
+        app.heading(if target.is_some() {
+            "Configured identity"
+        } else {
+            "Current Git identity"
+        });
+        if target.is_some() {
+            app.field("Target", &title);
+        }
+        app.section("Author");
+        let mut fields = fields;
+        for (label, current, configured) in [
+            ("Name", "user.name", "name"),
+            ("Email", "user.email", "email"),
+        ] {
+            let key = if target.is_some() {
+                configured
+            } else {
+                current
+            };
+            app.field(label, &fields.remove(key).unwrap_or_default());
+        }
+        if !fields.is_empty() {
+            let keys = if target.is_some() {
+                &[
+                    ("signing_key", "Signing key"),
+                    ("ssh_command (derived)", "SSH command (derived)"),
+                ][..]
+            } else {
+                &[
+                    ("user.signingkey", "Signing key"),
+                    ("gpg.format", "Signing format"),
+                    ("commit.gpgsign", "Sign commits"),
+                    ("core.sshCommand", "SSH command"),
+                ][..]
+            };
+            if keys.iter().any(|(k, _)| fields.contains_key(*k)) {
+                app.section("SSH and signing");
+                for (key, label) in keys {
+                    if let Some(v) = fields.remove(*key) {
+                        app.field(label, &v);
+                    }
+                }
+            }
+            if !fields.is_empty() {
+                app.section("Additional settings");
+                for (key, value) in fields {
+                    app.field(&key, &value);
+                }
+            }
         }
     }
     Ok(())
@@ -129,7 +178,13 @@ pub fn show(app: &App, target: Option<&str>, json: bool) -> Result<()> {
 
 pub fn switch(app: &App, target: &str) -> Result<()> {
     let (name, id) = find(app, target)?;
-    app.heading(&format!("Identity · {name}"));
+    app.heading(if app.dry {
+        "Preview identity switch"
+    } else {
+        "Switch Git identity"
+    });
+    app.field("Target", &name);
+    app.section("Global Git settings");
     let mut settings = Vec::new();
     for (field, key) in [("name", "user.name"), ("email", "user.email")] {
         if let Some(v) = id.get(field) {
@@ -145,7 +200,14 @@ pub fn switch(app: &App, target: &str) -> Result<()> {
         ("commit.gpgsign", "true".into()),
     ]);
     for (key, value) in settings {
-        println!("  {key:22} {value}");
+        app.field(
+            key,
+            if key == "core.sshCommand" && value.is_empty() {
+                "Use the default SSH command"
+            } else {
+                &value
+            },
+        );
         if !app.dry {
             if key == "core.sshCommand" && value.is_empty() {
                 git(&["--unset-all", key], Some(5))?;
@@ -155,9 +217,9 @@ pub fn switch(app: &App, target: &str) -> Result<()> {
         }
     }
     if app.dry {
-        println!("Preview complete");
+        app.success("Preview complete. Git settings are unchanged.");
     } else {
-        println!("Switched to {name}");
+        app.success(&format!("Switched to {name}"));
     }
     Ok(())
 }

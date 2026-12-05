@@ -114,7 +114,7 @@ fn backup_ssh(app: &App, files: &mut Files, text: &str, include_missing: bool) -
             Ok(s.to_owned())
         })?;
         if missing && !include_missing {
-            println!("  Skipped SSH host        {name} (missing key)");
+            app.warning(&format!("Skipped {name}. A key file is missing."));
         } else {
             result.push_str(&ssh::rewrite(&block, |s| keys::collect(app, files, s))?);
         }
@@ -130,6 +130,7 @@ pub fn backup(
     include_missing: bool,
 ) -> Result<()> {
     let selected = modules(spec)?;
+    app.heading(if app.dry { "Backup preview" } else { "Backup" });
     let scanned = selected.contains("pkg") && !skip_scan;
     let config = if scanned {
         crate::packages::scan(app)?
@@ -172,18 +173,42 @@ pub fn backup(
             && files.values().all(|v| v.len() as u64 <= FILE_LIMIT),
         "Archive exceeds size limit"
     );
-    let names = selected.into_iter().collect::<Vec<_>>().join("+");
+    let names = selected.iter().map(String::as_str).collect::<Vec<_>>();
     let output = output.map(|s| app.expand(s)).unwrap_or_else(|| {
         PathBuf::from(format!(
-            "warden-backup-{names}-{}.tar.gz",
+            "warden-backup-{}-{}.tar.gz",
+            names.join("+"),
             Local::now().format("%Y-%m-%d")
         ))
     });
-    println!(
-        "  Modules                 {names}\n  Archive                 {}",
-        output.display()
-    );
+    app.section("Archive");
+    app.field("Destination", &output.display().to_string());
+    app.field("Modules", &names.join(", "));
+    if selected.contains("git") {
+        app.field("Git identities", &portable.identities.len().to_string());
+    }
+    if selected.contains("pkg") {
+        app.field(
+            "Package snapshot",
+            if scanned {
+                "Current inventory"
+            } else {
+                "Saved inventory"
+            },
+        );
+    }
+    if selected.contains("ssh") || selected.contains("git") {
+        let key_files = files
+            .keys()
+            .filter(|path| path.starts_with("keys/"))
+            .count();
+        app.field("Key files", &key_files.to_string());
+    }
     if app.dry {
+        if scanned {
+            app.field("Would save", &app.config_path().display().to_string());
+        }
+        app.note("Dry run complete. No files were written.");
         return Ok(());
     }
     let mut writer = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::default()));
@@ -198,7 +223,7 @@ pub fn backup(
     if scanned {
         app.save(&config)?;
     }
-    println!("  Backup created");
+    app.success("Backup created.");
     Ok(())
 }
 
@@ -314,7 +339,14 @@ fn restore_apt(path: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 pub fn restore(app: &App, filename: &str, spec: Option<&str>) -> Result<()> {
-    let (files, available) = read_archive(&app.expand(filename))?;
+    app.heading(if app.dry {
+        "Restore preview"
+    } else {
+        "Restore"
+    });
+    let archive = app.expand(filename);
+    app.field("Archive", &archive.display().to_string());
+    let (files, available) = read_archive(&archive)?;
     let selected = match spec {
         Some(s) if !s.is_empty() => modules(s)?,
         _ => available.clone(),
@@ -425,28 +457,48 @@ pub fn restore(app: &App, filename: &str, spec: Option<&str>) -> Result<()> {
         }
     }
     existing.merge(incoming);
-    println!(
-        "  Modules                 {}",
-        selected
+    let write_ssh = selected.contains("ssh") && (local != ssh || !local_path.exists());
+    app.field(
+        "Modules",
+        &selected
             .iter()
             .map(String::as_str)
             .collect::<Vec<_>>()
-            .join(", ")
+            .join(", "),
     );
+    app.section("Changes");
+    if config_selected {
+        app.field("Merge into", &app.config_path().display().to_string());
+    }
+    if write_ssh {
+        app.field("Merge into", &local_path.display().to_string());
+        if !local.is_empty() {
+            app.field(
+                "SSH backup",
+                &local_path
+                    .with_file_name("config.bak")
+                    .display()
+                    .to_string(),
+            );
+        }
+    } else if selected.contains("ssh") {
+        app.field("SSH config", "Already matches");
+    }
+    if selected.contains("ssh") || selected.contains("git") {
+        app.field("New key files", &keys.writes.len().to_string());
+    }
+    for path in apt.keys() {
+        app.field("APT source", &path.display().to_string());
+    }
     if app.dry {
-        for path in keys.writes.keys().chain(apt.keys()) {
-            println!("  Would write             {}", path.display());
+        for path in keys.writes.keys() {
+            app.field("New key file", &path.display().to_string());
         }
-        if config_selected {
-            println!("  Would merge             {}", app.config_path().display());
-        }
-        if selected.contains("ssh") {
-            println!("  Would merge             {}", local_path.display());
-        }
+        app.note("Dry run complete. No files were written.");
         return Ok(());
     }
     keys.save()?;
-    if selected.contains("ssh") && (local != ssh || !local_path.exists()) {
+    if write_ssh {
         if !local.is_empty() {
             write_atomic(
                 &local_path.with_file_name("config.bak"),
@@ -462,7 +514,7 @@ pub fn restore(app: &App, filename: &str, spec: Option<&str>) -> Result<()> {
     for (path, bytes) in apt {
         restore_apt(&path, bytes)?;
     }
-    println!("  Restored and merged");
+    app.success("Restore complete.");
     Ok(())
 }
 
