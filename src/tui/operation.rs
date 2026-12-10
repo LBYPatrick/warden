@@ -5,6 +5,7 @@ use std::process::{Child, Command, Stdio};
 
 use anyhow::{Context, Result};
 
+use super::Language;
 use crate::App;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -31,15 +32,25 @@ impl Action {
         }
     }
 
-    pub fn description(&self) -> String {
+    pub fn description(&self, language: Language) -> String {
         match self {
-            Self::Switch(name) => format!("Switch the global Git identity to {name}."),
-            Self::Scan => "Save the installed packages and tools.".into(),
-            Self::Apply => "Install the packages and tools from the configuration.".into(),
-            Self::Backup(modules) => format!("Create a backup for these modules: {modules}."),
-            Self::Restore(path) => format!("Restore the selected archive:\n{path}"),
-            Self::Update => "Install the latest Warden release.".into(),
-            Self::Mole(command) => format!("Run Mole {command}."),
+            Self::Switch(name) => language
+                .tr("Switch the global Git identity to {name}.")
+                .replace("{name}", name),
+            Self::Scan => language.tr("Save the installed packages and tools.").into(),
+            Self::Apply => language
+                .tr("Install the packages and tools from the configuration.")
+                .into(),
+            Self::Backup(modules) => language
+                .tr("Create a backup for these modules: {modules}.")
+                .replace("{modules}", modules),
+            Self::Restore(path) => {
+                format!("{}\n{path}", language.tr("Restore the selected archive:"))
+            }
+            Self::Update => language.tr("Install the latest Warden release.").into(),
+            Self::Mole(command) => language
+                .tr("Run Mole {command}.")
+                .replace("{command}", command),
         }
     }
 
@@ -85,7 +96,7 @@ impl Operation {
         })
     }
 
-    pub fn result(&mut self) -> Result<Option<String>> {
+    pub fn result(&mut self, language: Language) -> Result<Option<String>> {
         let Some(status) = self.child.as_mut().expect("running operation").try_wait()? else {
             return Ok(None);
         };
@@ -98,7 +109,8 @@ impl Operation {
         self.log.read_to_end(&mut bytes)?;
         let mut result = String::new();
         if start > 0 {
-            result.push_str("Earlier output omitted.\n");
+            result.push_str(language.tr("Earlier output omitted."));
+            result.push('\n');
         }
         result.extend(
             String::from_utf8_lossy(&bytes)
@@ -106,9 +118,14 @@ impl Operation {
                 .filter(|&c| c == '\n' || c == '\t' || !c.is_control()),
         );
         if !status.success() {
-            result.push_str(&format!("\nCommand failed ({status})."));
+            result.push('\n');
+            result.push_str(
+                &language
+                    .tr("Command failed ({status}).")
+                    .replace("{status}", &status.to_string()),
+            );
         } else if result.trim().is_empty() {
-            result.push_str("Command complete.");
+            result.push_str(language.tr("Command complete."));
         }
         Ok(Some(result))
     }

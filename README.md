@@ -76,19 +76,27 @@ Wide terminals also show a configuration summary. The shortcut bar shows the key
 | `↑` / `↓`, `j` / `k` | Move through entries |
 | Enter | Open or review selected action |
 | `/` | Filter entries |
-| `t` | Open appearance settings |
+| `t` | Open Settings |
+| `n` / `e` in Identities | Add an identity or edit the selected identity |
+| Tab / Shift-Tab in the editor | Select the next or previous field |
+| Ctrl-S / Esc in the editor | Save or cancel the edit |
+| Ctrl-U in the search bar | Clear the search text |
 | `r` | Reload configuration |
 | `s` in Packages | Scan installed packages |
 | `a` in Packages | Review and apply configuration |
 | `b` | Review a full backup |
 | Esc | Close the current screen or filter. Return to Overview from a section. Exit from Overview. |
 | Home / End | Select the first or last entry |
-| `m` / `c` in Settings | Select the current appearance mode or accent color |
+| `m` / `c` / `l` in Settings | Select the current mode, accent color, or language |
 | `q` / Ctrl-C | Quit |
 
 Identity switches, package application, restores, backups, updates, and maintenance actions have a review screen. Restore accepts an archive path, including spaces. Operations show their result or error in a scrollable panel. Start with `warden --dry-run` to preview actions.
 
-Press `t` (or `6`) to choose **Clear (default), Dark, or Light mode** and an accent: blue, green, purple, orange, rose, cyan, ocean, sunset, grape, or forest. Use ↑/↓ and Enter to apply a choice immediately. Preferences are saved in `~/.warden/theme.json`, independently of your portable system configuration. `NO_COLOR` and `WARDEN_NO_COLOR` suppress styling; `--dry-run` previews appearance without saving it.
+The identity editor shows the active configuration path. Save an entry to use it in the dashboard and the CLI. To edit a specific file, start with `warden -c PATH tui`. Saving writes formatted JSON and removes JSON5 comments.
+
+In Packages, press `/` to search by package name, manager, type, or tool name. The list updates as you type. Press Enter to return to the list. Press Esc from the list to clear the search.
+
+In Settings, choose a background mode, accent color, or dashboard language. Press Enter to apply the selection. The default language follows the terminal locale. Commands show their original output. Warden saves these preferences in `~/.warden/theme.json`. Use `--dry-run` to preview changes.
 
 ## Configuration
 

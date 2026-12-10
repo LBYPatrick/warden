@@ -2,7 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+
+- Add and edit Git identities in the dashboard. Save changes to the active configuration file.
+- Search the Packages tab by name, manager, or type.
+- Select a dashboard language in Settings or use the terminal locale.
+
 ### Changed
+
+- Match dashboard outlines to Ashley’s palette on light and dark terminals.
 
 - Group command help, identity settings, package plans, and archive reports. Use the dashboard accent for terminal headings.
 

@@ -22,6 +22,10 @@ pub struct Config {
 impl Config {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
         let value: Value = json5::from_str(std::str::from_utf8(bytes)?)?;
+        Self::from_value(value)
+    }
+
+    fn from_value(value: Value) -> Result<Self> {
         let Value::Object(mut obj) = value else {
             bail!("config must be an object")
         };
@@ -104,6 +108,85 @@ impl App {
         .with_context(|| format!("load config {}", path.display()))
     }
 
+    pub(crate) fn edit_identity(
+        &self,
+        active: &Path,
+        original: Option<(&str, &Identity)>,
+        target: &str,
+        fields: Identity,
+    ) -> Result<Config> {
+        if target.is_empty() {
+            bail!("Enter a target name.")
+        }
+        let mut settings = ["name", "email", "signing_key"]
+            .into_iter()
+            .filter_map(|key| fields.get(key));
+        if settings.clone().all(|value| value.trim().is_empty()) {
+            bail!("Enter at least one identity setting.")
+        }
+        if target.chars().any(char::is_control)
+            || settings.any(|value| value.chars().any(char::is_control))
+        {
+            bail!("Identity fields must fit on one line.")
+        }
+        if self.config_path() != active {
+            bail!("The active configuration changed. Reopen the editor.")
+        }
+        let path = match fs::canonicalize(active) {
+            Ok(path) => path,
+            // Do not replace a broken symbolic link.
+            Err(err) if err.kind() == ErrorKind::NotFound && !active.is_symlink() => active.into(),
+            Err(err) => return Err(err.into()),
+        };
+        let dir = parent_dir(&path);
+        // Serialize editor saves across processes, including when the file does not yet exist.
+        let _lock = if self.dry {
+            None
+        } else {
+            DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+            let file = fs::File::open(dir)?;
+            file.lock()?;
+            Some(file)
+        };
+        let mut json: Value = match fs::read(&path) {
+            Ok(data) => json5::from_str(std::str::from_utf8(&data)?)?,
+            Err(e) if e.kind() == ErrorKind::NotFound => serde_json::json!({}),
+            Err(e) => return Err(e.into()),
+        };
+        let mut config = Config::from_value(json.clone())?;
+        if let Some((name, expected)) = original
+            && config.identities.get(name) != Some(expected)
+        {
+            bail!("This identity changed. Reopen the editor.")
+        }
+        if original.is_none_or(|(name, _)| name != target) {
+            let folded = target.to_lowercase();
+            if config.identities.keys().any(|key| {
+                original.is_none_or(|(name, _)| name != key) && key.to_lowercase() == folded
+            }) {
+                bail!("This target already exists.")
+            }
+        }
+        if let Some((name, _)) = original {
+            config.identities.remove(name);
+        }
+        config.identities.insert(target.into(), fields);
+        if !self.dry {
+            let root = json.as_object_mut().expect("configuration is an object");
+            if !root.contains_key("identities") {
+                root.retain(|key, _| matches!(key.as_str(), "packages" | "tools"));
+            }
+            root.insert(
+                "identities".into(),
+                serde_json::to_value(&config.identities)?,
+            );
+            let mut data = serde_json::to_vec_pretty(&json)?;
+            data.push(b'\n');
+            write_atomic(&path, &data, 0o600)?;
+        }
+        Ok(config)
+    }
+
     pub fn save(&self, config: &Config) -> Result<()> {
         let path = self.config_path();
         if self.dry {
@@ -116,11 +199,14 @@ impl App {
     }
 }
 
-pub fn write_atomic(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
-    let dir = path
-        .parent()
+fn parent_dir(path: &Path) -> &Path {
+    path.parent()
         .filter(|d| !d.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
+        .unwrap_or(Path::new("."))
+}
+
+pub fn write_atomic(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
+    let dir = parent_dir(path);
     DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
     let mut file = tempfile::NamedTempFile::new_in(dir)?;
     file.write_all(bytes)?;

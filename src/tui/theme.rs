@@ -51,11 +51,30 @@ pub(super) struct Styles {
     pub key: Style,
 }
 
-fn read(path: &Path) -> Result<Map<String, Value>> {
+pub(super) fn read(path: &Path) -> Result<Map<String, Value>> {
     match fs::read(path) {
         Ok(bytes) => serde_json::from_slice(&bytes).context("Read appearance settings"),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Map::new()),
         Err(e) => Err(e).context("Read appearance settings"),
+    }
+}
+
+pub(super) fn choice_label(choice: &str) -> &str {
+    match choice {
+        "clear" => "Clear",
+        "dark" => "Dark",
+        "light" => "Light",
+        "blue" => "Blue",
+        "green" => "Green",
+        "purple" => "Purple",
+        "orange" => "Orange",
+        "rose" => "Rose",
+        "cyan" => "Cyan",
+        "ocean" => "Ocean",
+        "sunset" => "Sunset",
+        "grape" => "Grape",
+        "forest" => "Forest",
+        _ => choice,
     }
 }
 
@@ -84,15 +103,25 @@ impl Theme {
         crate::write_atomic(&path, &bytes, 0o600)
     }
 
+    fn palette_mode(self) -> &'static str {
+        let terminal_light = || {
+            std::env::var("COLORFGBG")
+                .ok()
+                .and_then(|value| value.rsplit(';').next()?.parse::<u8>().ok())
+                .is_some_and(|index| index > 6 && index != 8)
+        };
+        if self.mode == "light" || (self.mode == "clear" && terminal_light()) {
+            "light"
+        } else {
+            "dark"
+        }
+    }
+
     pub fn swatch(self, preset: &str, plain: bool, style: Style) -> Style {
         if plain {
             return style;
         }
-        let mode = if self.mode == "light" {
-            "light"
-        } else {
-            "dark"
-        };
+        let mode = self.palette_mode();
         let color = &PALETTES[&format!("{mode}-{preset}")].accent;
         style.fg(color.parse::<Color>().expect("embedded accent"))
     }
@@ -112,8 +141,8 @@ impl Theme {
                 key: bold,
             };
         }
-        let light = self.mode == "light";
-        let mode = if light { "light" } else { "dark" };
+        let mode = self.palette_mode();
+        let light = mode == "light";
         let p = &PALETTES[&format!("{mode}-{}", self.preset)];
         let color = |hex: &str| hex.parse::<Color>().expect("embedded palette color");
         let accent = color(&p.accent);
@@ -124,7 +153,7 @@ impl Theme {
                 heading: bold,
                 selected: bold.fg(accent),
                 muted: dim,
-                border: dim,
+                border: base.fg(color(&p.border)),
                 key: base.fg(accent),
             };
         }
@@ -161,6 +190,16 @@ impl Theme {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clear_mode_uses_the_palette_outline_on_the_terminal_background() {
+        let theme = Theme::default();
+        let palette = &PALETTES[&format!("{}-blue", theme.palette_mode())];
+        let styles = theme.styles(false);
+        assert_eq!(styles.border.fg, Some(palette.border.parse().unwrap()));
+        assert_eq!(styles.border.bg, None);
+        assert_eq!(theme.styles(true).border.fg, None);
+    }
 
     #[test]
     fn preserve_settings_and_report_bad_json() {

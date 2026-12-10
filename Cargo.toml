@@ -20,6 +20,7 @@ ssh-key = "0.6"
 tar = "0.4"
 tempfile = "3"
 textwrap = { version = "0.16", default-features = false, features = ["unicode-width"] }
+unicode-segmentation = "1"
 unicode-width = "0.2"
 ureq = "2.12"
 wait-timeout = "0.2"
