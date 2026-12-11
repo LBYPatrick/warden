@@ -2,16 +2,16 @@
 <p align="center"><strong>Describe the system you live in</strong></p>
 <p align="center">
   <img src="https://img.shields.io/badge/Rust-2024-b7410e?logo=rust&logoColor=white" alt="Rust" />
-  <img src="https://img.shields.io/badge/version-2.1.0-blue" alt="Version" />
+  <img src="https://img.shields.io/badge/version-2.2.0-blue" alt="Version" />
   <img src="https://img.shields.io/badge/license-LGPL--3.0-green" alt="License" />
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey" alt="Platform" />
 </p>
 
 Warden manages Git identities, SSH settings, packages, and developer tools on macOS and Linux.
-This experimental branch uses Rust for the command line and the terminal dashboard.
+Warden uses Rust for the command line and the terminal dashboard.
 The dashboard follows the navigation and appearance of [Ashley](https://github.com/LBYPatrick/ashley).
 
-Build this branch with `make build`. Run `./build/warden tui` to open its dashboard.
+Build from source with `make build`. Run `./build/warden tui` to open its dashboard.
 The remote installer and `warden update` select published releases.
 
 ## Install
@@ -26,7 +26,7 @@ Pin a specific published version:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/LBYPatrick/warden/main/scripts/remote-install.sh \
-  | bash -s -- --version 2.1.0
+  | bash -s -- --version 2.2.0
 ```
 
 Version 2.0.0 is the first native Go release. The installer supports macOS and Linux on ARM64 and x86-64, verifies SHA-256 and the executable's version, and atomically installs to `~/.local/bin/warden`. It also installs the man page and Bash/Zsh completions. Target computers need Bash, curl, tar, and a SHA-256 utility; they do not need Go, Python, uv, a checkout, or a virtual environment.
@@ -37,7 +37,7 @@ Use `--install-dir DIR`, `WARDEN_INSTALL_DIR`, or `WARDEN_VERSION` to customize 
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/LBYPatrick/warden/main/scripts/remote-install.sh \
-  | bash -s -- --version 2.1.0
+  | bash -s -- --version 2.2.0
 ```
 
 The binary installer detects legacy checkout symlinks, backs up replaced launchers under `~/.warden/migrations/python-to-go-*`, and atomically installs the native binary. It also redirects recognized Python or Go wrappers earlier on PATH, whether copied or symlinked. Protected launchers cause an error before replacement with instructions to put the install directory first on PATH. It never executes the old launcher or needs Python, uv, Go, or git.

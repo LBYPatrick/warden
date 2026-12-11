@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-11
+
 ### Added
 
 - Add and edit Git identities in the dashboard. Save changes to the active configuration file.
