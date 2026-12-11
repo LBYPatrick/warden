@@ -249,8 +249,6 @@ The package script writes a SHA-256 checksum beside each archive.
 
 For Zsh completions, add `fpath=(~/.zsh/completions $fpath)` before `autoload -Uz compinit && compinit`. Bash completions live in `~/.local/share/bash-completion/completions/warden`; the man page is in `~/.local/share/man/man1/warden.1`.
 
-See the [Go audit and Rust verification report](docs/rust-port.md). The [Python compatibility report](docs/feature-parity.md) describes the earlier Go release.
-
 ## License
 
 [LGPL-3.0-or-later](LICENSE).
