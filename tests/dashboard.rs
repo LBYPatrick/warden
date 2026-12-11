@@ -26,7 +26,7 @@ fn monochrome_terminal_keeps_settings_rule_and_handles_modified_digits() {
                 &mut slave,
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
-                &mut size,
+                &raw mut size,
             )
         },
         0
