@@ -7,24 +7,25 @@ use ratatui::{
 };
 use unicode_width::UnicodeWidthStr;
 
-use super::{Dashboard, Screen, theme::Styles};
+use super::{Dashboard, Hit, Screen, theme::Styles};
 
-pub(super) fn draw(frame: &mut Frame, area: Rect, dashboard: &Dashboard, style: &Styles) {
+pub(super) fn draw(frame: &mut Frame, area: Rect, dashboard: &mut Dashboard, style: &Styles) {
     frame.render_widget(Block::default().style(style.bar), area);
     let field = area.inner(Margin {
         horizontal: 1,
         vertical: 0,
     });
     let focused = matches!(dashboard.screen, Screen::Filter);
-    let hint = if focused {
-        if dashboard.filter.is_empty() {
-            ""
-        } else {
-            "[^U]"
-        }
-    } else {
-        "[/]"
-    };
+    let can_clear = !dashboard.filter.is_empty();
+    let hint = if can_clear { "[x]" } else { "[/]" };
+    dashboard.hits.push((area, Hit::Search));
+    if can_clear {
+        let width = (hint.len() as u16).min(field.width);
+        dashboard.hits.push((
+            Rect::new(field.right() - width, field.y, width, field.height),
+            Hit::ClearSearch,
+        ));
+    }
     let width = field.width.saturating_sub(hint.len() as u16 + 1);
     if width == 0 || field.height == 0 {
         return;
@@ -71,5 +72,12 @@ pub(super) fn draw(frame: &mut Frame, area: Rect, dashboard: &Dashboard, style: 
         frame.buffer_mut()[(field.x + caret, field.y)]
             .set_style(style.bar.add_modifier(Modifier::REVERSED));
     }
-    frame.render_widget(Line::styled(hint, muted).right_aligned(), field);
+    let hint_width = (hint.len() as u16).min(field.width);
+    let hint_area = Rect::new(
+        field.right() - hint_width,
+        field.y,
+        hint_width,
+        field.height,
+    );
+    frame.render_widget(Line::styled(hint, muted), hint_area);
 }

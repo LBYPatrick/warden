@@ -28,7 +28,7 @@ fi
 target_dir="${CARGO_TARGET_DIR:-target}"
 cargo "$builder" --release --locked --target "$target" --target-dir "$target_dir"
 install -m 755 "$target_dir/$target/release/warden" "$staging/warden"
-cp LICENSE "$staging/LICENSE"
+cat LICENSE licenses/Ashley.txt > "$staging/LICENSE"
 cp -R man completions "$staging/"
 COPYFILE_DISABLE=1 tar -czf "dist/$archive" -C "$staging" warden LICENSE man completions
 (

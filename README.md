@@ -71,7 +71,10 @@ Wide terminals also show a configuration summary. The shortcut bar shows the key
 
 | Key | Action |
 |---|---|
-| `←` / `→`, Tab / Shift-Tab | Change section |
+| Ctrl-1 through Ctrl-6 | Change section |
+| Ctrl-P | Find a command or section |
+| `?` | Show keyboard shortcuts |
+| F6 | Show the next page of shortcuts |
 | `1`–`6` | Jump to a section |
 | `↑` / `↓`, `j` / `k` | Move through entries |
 | Enter | Open or review selected action |
@@ -87,7 +90,9 @@ Wide terminals also show a configuration summary. The shortcut bar shows the key
 | `b` | Review a full backup |
 | Esc | Close the current screen or filter. Return to Overview from a section. Exit from Overview. |
 | Home / End | Select the first or last entry |
-| `m` / `c` / `l` in Settings | Select the current mode, accent color, or language |
+| Tab / Shift-Tab in Settings | Move between categories |
+| Right / Left in Settings | Open options or return to categories |
+| `r` / `R` in Settings | Reset the current setting or review a reset of all settings |
 | `q` / Ctrl-C | Quit |
 
 Identity switches, package application, restores, backups, updates, and maintenance actions have a review screen. Restore accepts an archive path, including spaces. Operations show their result or error in a scrollable panel. Start with `warden --dry-run` to preview actions.
@@ -96,7 +101,11 @@ The identity editor shows the active configuration path. Save an entry to use it
 
 In Packages, press `/` to search by package name, manager, type, or tool name. The list updates as you type. Press Enter to return to the list. Press Esc from the list to clear the search.
 
-In Settings, choose a background mode, accent color, or dashboard language. Press Enter to apply the selection. The default language follows the terminal locale. Commands show their original output. Warden saves these preferences in `~/.warden/theme.json`. Use `--dry-run` to preview changes.
+In Settings, select a category with the arrow keys. Press Enter to open its options. Move to an option, then press Enter to apply it. A check mark shows the current value. On narrow terminals, the options open on a separate page. Press Esc to return.
+
+Click a category or an option to select it. Click Done to leave Settings.
+
+Auto mode follows the terminal background. Clear mode uses the terminal’s own background. The default language follows the terminal locale. Commands show their original output. Warden saves these preferences in `~/.warden/theme.json`. Use `--dry-run` to preview changes.
 
 ## Configuration
 
@@ -209,7 +218,7 @@ Mole is installed through Homebrew if needed. `mole clean --dry-run` and `mole o
 
 `-c PATH`, `--dry-run`, and `--no-color` work before or after subcommands. `--version` reports the embedded binary version. The command line uses your dashboard accent for headings. Fields wrap to fit the terminal. Redirected output keeps long paths on one line.
 
-Piped CLI output is plain text; `NO_COLOR` and truthy `WARDEN_NO_COLOR` disable color.
+Piped CLI output uses plain text. With `NO_COLOR` or `WARDEN_NO_COLOR=1`, the dashboard uses gray shades and the CLI uses plain text.
 
 `WARDEN_USE_CN=1` enables the existing Homebrew, Rust, Node/npm, PyPI, and GitHub mirror mappings for downloads and installations. Use `1`, `true`, or `yes` to enable a flag. Pass environment settings to the installer side of a pipe:
 
@@ -251,6 +260,4 @@ For Zsh completions, add `fpath=(~/.zsh/completions $fpath)` before `autoload -U
 
 ## License
 
-[LGPL-3.0-or-later](LICENSE).
-
-Clear mode uses your terminal’s background and foreground, so configured transparency or blur remains visible. It does not enable terminal transparency itself. Existing saved Dark or Light preferences are preserved; choose Clear in Settings to switch.
+[LGPL-3.0-or-later](LICENSE). The dashboard uses terminal input handling and translations from Ashley under the [MIT license](licenses/Ashley.txt).

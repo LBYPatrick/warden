@@ -5,8 +5,10 @@ use ratatui::{
     widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap},
 };
 
-use super::{Dashboard, MIN_HEIGHT, MIN_WIDTH, SECTIONS, Screen, theme::Styles};
+use super::{Dashboard, Hit, MIN_HEIGHT, MIN_WIDTH, SECTIONS, Screen, theme::Styles};
 use crate::App;
+use ratatui::style::Modifier;
+use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 fn row(area: Rect, y: u16) -> Rect {
@@ -18,12 +20,17 @@ fn row(area: Rect, y: u16) -> Rect {
     )
 }
 
-fn section(frame: &mut Frame, area: Rect, label: &str, style: &Styles) {
+pub(super) fn section(frame: &mut Frame, area: Rect, label: &str, style: &Styles) {
     frame.render_widget(
         Line::styled("─".repeat(area.width as usize), style.border),
         area,
     );
-    frame.render_widget(Line::styled(format!("{label}  "), style.heading), area);
+    let label = clipped(&format!("{label}  "), usize::from(area.width));
+    let text_area = Rect {
+        width: label.width() as u16,
+        ..area
+    };
+    frame.render_widget(Line::styled(label, style.heading), text_area);
 }
 
 fn columns(area: Rect, left: u16, gap: u16) -> (Rect, Rect) {
@@ -43,59 +50,81 @@ fn short_path(app: &App) -> String {
         .unwrap_or_else(|_| path.display().to_string())
 }
 
-fn header(frame: &mut Frame, area: Rect, app: &App, dashboard: &Dashboard, style: &Styles) {
-    let lang = dashboard.language;
-    let title = row(area, 0);
-    let status = if app.dry {
-        lang.tr("Dry run")
-    } else {
-        crate::VERSION.trim()
-    };
-    frame.render_widget(
-        Line::styled(
-            format!("Warden  /  {}", lang.tr(SECTIONS[dashboard.section])),
-            style.heading,
-        ),
-        title,
-    );
-    frame.render_widget(
-        Line::styled(status, if app.dry { style.heading } else { style.muted }).right_aligned(),
-        title,
-    );
-
-    let full_width: usize = SECTIONS.iter().map(|s| lang.tr(s).width() + 5).sum();
-    let compact = full_width > area.width as usize;
-    let mut tabs = Vec::new();
-    for (n, section) in SECTIONS.iter().enumerate() {
-        let section = lang.tr(section);
-        let active = n == dashboard.section;
-        let title = if !compact || active {
-            format!(" {} {section} ", n + 1)
-        } else {
-            format!(" {} ", n + 1)
-        };
-        tabs.push(Span::styled(
-            title,
-            if active { style.selected } else { style.muted },
-        ));
-        tabs.push(Span::raw(" "));
+fn clipped(text: &str, width: usize) -> String {
+    if text.width() <= width {
+        return text.to_owned();
     }
-    frame.render_widget(Line::from(tabs), row(area, 1));
+    if width == 0 {
+        return String::new();
+    }
+    let mut value = String::new();
+    let mut used = 0;
+    for glyph in text.graphemes(true) {
+        used += glyph.width();
+        if used >= width {
+            break;
+        }
+        value.push_str(glyph);
+    }
+    value.push('…');
+    value
+}
+
+fn header(frame: &mut Frame, area: Rect, app: &App, dashboard: &mut Dashboard, style: &Styles) {
+    let lang = dashboard.language;
+    let commands = format!("^P {}", lang.tr("Commands"));
+    let width = (commands.width() as u16).min(area.width / 2);
+    let button = Rect::new(area.right() - width, area.y, width, 1);
+    let mut title = format!("Warden  /  {}", lang.tr(SECTIONS[dashboard.section]));
+    if app.dry {
+        title.push_str(&format!(" · {}", lang.tr("Dry run")));
+    }
+    let title = clipped(&title, usize::from(area.width.saturating_sub(width + 1)));
+    frame.render_widget(Line::from(Span::styled(title, style.heading)), row(area, 0));
+    frame.render_widget(Line::styled(commands, style.muted), button);
+    dashboard.hits.push((button, Hit::Commands));
+
+    let full_width: usize = SECTIONS
+        .iter()
+        .map(|s| lang.tr(s).width() + 6)
+        .sum::<usize>()
+        - 1;
+    let compact = full_width > usize::from(area.width);
+    let mut x = area.x;
+    for (index, section) in SECTIONS.iter().enumerate() {
+        let number = index + 1;
+        let text = if compact {
+            format!(" ^{number} ")
+        } else {
+            format!(" ^{number} {} ", lang.tr(section))
+        };
+        let target = Rect::new(x, area.y + 1, text.width() as u16, 1);
+        frame.render_widget(
+            Line::styled(
+                text,
+                if dashboard.section == index {
+                    style.selected
+                } else {
+                    style.muted
+                },
+            ),
+            target,
+        );
+        dashboard.hits.push((target, Hit::Section(index)));
+        x = target.right() + 1;
+    }
 }
 
 fn entry_row(frame: &mut Frame, area: Rect, text: &str, active: bool, style: &Styles) {
     let prefix = if active { "› " } else { "  " };
     frame.render_widget(
-        Paragraph::new(format!("{prefix}{text}")).style(if active {
-            style.selected
-        } else {
-            style.base
-        }),
+        Paragraph::new(clipped(&format!("{prefix}{text}"), usize::from(area.width)))
+            .style(if active { style.selected } else { style.base }),
         area,
     );
 }
 
-fn home(frame: &mut Frame, area: Rect, app: &App, dashboard: &Dashboard, style: &Styles) {
+fn home(frame: &mut Frame, area: Rect, app: &App, dashboard: &mut Dashboard, style: &Styles) {
     let lang = dashboard.language;
     let wide = area.width >= 86;
     let (left, right) = if wide {
@@ -110,7 +139,13 @@ fn home(frame: &mut Frame, area: Rect, app: &App, dashboard: &Dashboard, style: 
     );
     frame.render_widget(Line::styled(short_path(app), style.muted), row(area, 1));
     section(frame, row(left, 3), lang.tr("WORKSPACE"), style);
-    let pitch = if tall { 3 } else { 1 };
+    let pitch = if tall {
+        3
+    } else if area.height >= 13 {
+        2
+    } else {
+        1
+    };
     let first = if tall { 5 } else { 4 };
     for (i, entry) in dashboard.entries.iter().enumerate() {
         let y = if i < 2 {
@@ -128,6 +163,11 @@ fn home(frame: &mut Frame, area: Rect, app: &App, dashboard: &Dashboard, style: 
             i == dashboard.cursor,
             style,
         );
+        let mut target = row(left, y);
+        if i < 2 && tall {
+            target.height += 1;
+        }
+        dashboard.hits.push((target, Hit::Entry(i)));
         if i < 2 && tall {
             frame.render_widget(
                 Line::styled(format!("  {}", entry.detail), style.muted),
@@ -156,272 +196,177 @@ fn home(frame: &mut Frame, area: Rect, app: &App, dashboard: &Dashboard, style: 
     }
 }
 
-fn browser(frame: &mut Frame, area: Rect, dashboard: &Dashboard, style: &Styles) {
+fn browser(frame: &mut Frame, area: Rect, dashboard: &mut Dashboard, style: &Styles) {
     let lang = dashboard.language;
     let wide = area.width >= 72;
+    let compact_details = !wide && dashboard.show_details;
     let (list, details) = if wide {
         let left = if matches!(dashboard.section, 1 | 2) {
-            (u32::from(area.width) * 2 / 5).clamp(28, 52) as u16
+            ((u32::from(area.width) * 42 / 100) as u16)
+                .clamp(34, 52)
+                .min(area.width / 2)
         } else {
-            area.width.min(34)
+            28.min(area.width * 2 / 5)
         };
         columns(area, left, 3)
+    } else if compact_details {
+        (Rect::default(), area)
     } else {
         (area, Rect::default())
     };
-    section(
-        frame,
-        row(list, 0),
-        lang.tr(SECTIONS[dashboard.section]),
-        style,
-    );
-    let filtering = matches!(dashboard.screen, Screen::Filter) || !dashboard.filter.is_empty();
-    let subtitle = if filtering && dashboard.section != 2 {
-        format!(
-            "{} · {}{}{}",
-            lang.tr("Filter"),
-            &dashboard.filter[..dashboard.filter_caret],
-            if matches!(dashboard.screen, Screen::Filter) {
-                "▏"
-            } else {
-                ""
-            },
-            &dashboard.filter[dashboard.filter_caret..]
-        )
-    } else {
+    if !compact_details {
         let count = dashboard.visible.len();
-        format!(
+        let count = format!(
             "{count} {}",
             lang.tr(if count == 1 { "entry" } else { "entries" })
-        )
-    };
-    let package_search = dashboard.section == 2;
-    if package_search {
-        frame.render_widget(
-            Line::styled(subtitle, style.muted).right_aligned(),
-            row(list, 0),
         );
-        super::package_search::draw(frame, row(list, 1), dashboard, style);
-    } else {
-        frame.render_widget(
-            Line::styled(
-                subtitle,
-                if filtering {
-                    style.heading
+        let search = dashboard.section == 2;
+        let roomy = area.height >= 9;
+        let first_row = if search && roomy {
+            5
+        } else if roomy {
+            3
+        } else {
+            2
+        };
+        if search {
+            frame.render_widget(
+                Line::styled(lang.tr("Packages"), style.heading),
+                row(list, 0),
+            );
+            super::package_search::draw(
+                frame,
+                row(list, if roomy { 2 } else { 1 }),
+                dashboard,
+                style,
+            );
+            if roomy {
+                frame.render_widget(Line::styled(count, style.muted), row(list, 4));
+            }
+        } else {
+            section(
+                frame,
+                row(list, 0),
+                lang.tr(SECTIONS[dashboard.section]),
+                style,
+            );
+            let active = matches!(dashboard.screen, Screen::Filter);
+            let summary = if active || !dashboard.filter.is_empty() {
+                format!(
+                    "{} · {}{}{}",
+                    lang.tr("Filter"),
+                    &dashboard.filter[..dashboard.filter_caret],
+                    if active { "▏" } else { "" },
+                    &dashboard.filter[dashboard.filter_caret..]
+                )
+            } else {
+                count
+            };
+            frame.render_widget(Line::styled(summary, style.muted), row(list, 1));
+        }
+        let available = list.height.saturating_sub(first_row + u16::from(roomy));
+        let pitch = if search && frame.area().height >= 20 {
+            3
+        } else if search && frame.area().height >= 13 {
+            2
+        } else {
+            1
+        };
+        let capacity = usize::from(available / pitch).max(1);
+        dashboard.page_size = capacity.max(1);
+        let start = (dashboard.cursor + 1).saturating_sub(capacity);
+        for (offset, &index) in dashboard
+            .visible
+            .iter()
+            .skip(start)
+            .take(capacity)
+            .enumerate()
+        {
+            let y = first_row + offset as u16 * pitch;
+            let line = row(list, y);
+            let selected = start + offset == dashboard.cursor;
+            let entry = &dashboard.entries[index];
+            entry_row(frame, line, &entry.label, selected, style);
+            let mut target = line;
+            if pitch > 1
+                && let Some(source) = &entry.source
+            {
+                let secondary = if selected {
+                    style.selected.remove_modifier(Modifier::BOLD)
                 } else {
                     style.muted
-                },
-            ),
-            row(list, 1),
-        );
+                };
+                let next = row(list, y + 1);
+                frame.render_widget(
+                    Paragraph::new(clipped(&format!("    {source}"), usize::from(next.width)))
+                        .style(secondary),
+                    next,
+                );
+                target.height += next.height;
+            }
+            dashboard.hits.push((target, Hit::Entry(start + offset)));
+        }
+        if dashboard.visible.is_empty() {
+            let message = if !dashboard.filter.is_empty() {
+                "No matching results."
+            } else if dashboard.section == 1 {
+                "Press n to add an identity."
+            } else if search {
+                "Press s to scan packages."
+            } else {
+                "No entries."
+            };
+            frame.render_widget(
+                Line::styled(lang.tr(message), style.muted),
+                row(list, first_row),
+            );
+        }
     }
-    let body_start = if area.height >= 8 { 3 } else { 2 };
-    let compact_preview = !wide && area.height >= body_start + 4 && dashboard.selected().is_some();
-    let capacity = list
-        .height
-        .saturating_sub(body_start + if compact_preview { 2 } else { 0 });
-    let start = (dashboard.cursor + 1).saturating_sub(usize::from(capacity));
-    for (offset, &index) in dashboard
-        .visible
-        .iter()
-        .skip(start)
-        .take(usize::from(capacity))
-        .enumerate()
-    {
-        entry_row(
-            frame,
-            row(list, body_start + offset as u16),
-            &dashboard.entries[index].label,
-            start + offset == dashboard.cursor,
-            style,
-        );
-    }
-    if dashboard.visible.is_empty() {
-        let message = if !dashboard.filter.is_empty() {
-            "No matching results."
-        } else if dashboard.section == 1 {
-            "Press n to add an identity."
-        } else if dashboard.section == 2 {
-            "Press s to scan packages."
-        } else {
-            "No entries."
-        };
-        frame.render_widget(
-            Line::styled(lang.tr(message), style.muted),
-            row(list, body_start),
-        );
+    if details.width == 0 {
+        return;
     }
     if wide {
-        let divider = Rect::new(details.x - 2, area.y, 1, area.height);
+        let divider = Rect::new(details.x - 2, area.y, 1, area.height.saturating_sub(2));
         frame.render_widget(
             Block::default()
                 .borders(Borders::LEFT)
                 .border_style(style.border),
             divider,
         );
-        section(frame, row(details, 0), lang.tr("DETAILS"), style);
-        if let Some(entry) = dashboard.selected() {
-            let detail = Paragraph::new(
-                vec![
-                    Line::styled(entry.label.as_str(), style.heading),
-                    Line::raw(""),
-                ]
-                .into_iter()
-                .chain(entry.detail.lines().map(Line::raw))
-                .collect::<Vec<_>>(),
-            )
-            .wrap(Wrap { trim: false });
-            let [_, content] =
-                Layout::vertical([Constraint::Length(2), Constraint::Min(0)]).areas(details);
-            frame.render_widget(detail, content);
-        }
-    } else if let Some(entry) = dashboard.selected() {
-        // Keep the current value legible on compact terminals with room under the list.
-        let used = body_start + capacity.min(dashboard.visible.len().min(u16::MAX as usize) as u16);
-        if area.height > used + 1 {
-            let [_, detail] =
-                Layout::vertical([Constraint::Length(used + 1), Constraint::Min(0)]).areas(list);
-            let summary = dashboard
-                .config
-                .identities
-                .get(&entry.label)
-                .filter(|_| dashboard.section == 1)
-                .map(|id| {
-                    format!(
-                        "{} <{}>",
-                        id.get("name").map_or("", String::as_str),
-                        id.get("email").map_or("", String::as_str)
-                    )
-                });
-            frame.render_widget(
-                Paragraph::new(summary.as_deref().unwrap_or(&entry.detail))
-                    .style(style.muted)
-                    .wrap(Wrap { trim: false }),
-                detail,
-            );
-        }
     }
-}
-
-fn settings(frame: &mut Frame, area: Rect, app: &App, dashboard: &Dashboard, style: &Styles) {
-    use super::theme::{ACCENTS, MODES, choice_label};
-    let theme = dashboard.theme;
-    let lang = dashboard.language;
-    let languages = super::language::Language::ALL;
-    let names = languages.map(|choice| choice.name());
-    let language_start = MODES.len() + ACCENTS.len();
-    let (group, choices, cursor, applied, title) = if dashboard.cursor >= language_start {
-        (
-            2,
-            names.as_slice(),
-            dashboard.cursor - language_start,
-            lang.name(),
-            "Language",
-        )
-    } else if dashboard.cursor >= MODES.len() {
-        (
-            1,
-            ACCENTS,
-            dashboard.cursor - MODES.len(),
-            theme.preset,
-            "Accent color",
-        )
-    } else {
-        (0, MODES, dashboard.cursor, theme.mode, "Appearance")
+    section(frame, row(details, 0), lang.tr("DETAILS"), style);
+    dashboard.hits.push((details, Hit::Details));
+    let Some(entry) = dashboard.selected() else {
+        return;
     };
-    let wide = area.width >= 72;
-    frame.render_widget(
-        Line::styled(lang.tr("Settings"), style.heading),
-        row(area, 0),
-    );
-    let caption = if app.dry {
-        "Preview appearance changes."
-    } else {
-        "Changes save automatically."
-    };
-    frame.render_widget(Line::styled(lang.tr(caption), style.muted), row(area, 1));
-    let heading_y = if area.height >= 14 { 4 } else { 2 };
-    let (categories, options) = if wide {
-        columns(area, (area.width - 6) / 2, 6)
-    } else {
-        (Rect::default(), area)
-    };
-    if wide {
-        for (index, (category, value, icon)) in [
-            ("Appearance", theme.mode, "●"),
-            ("Accent color", theme.preset, "██"),
-            ("Language", lang.name(), lang.mark()),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let active = index == group;
-            let line = row(categories, heading_y + 1 + 2 * index as u16);
-            let group_style = if active { style.selected } else { style.base };
-            entry_row(frame, line, lang.tr(category), active, style);
-            let swatch = if index == 1 {
-                theme.swatch(theme.preset, app.no_color, group_style)
-            } else {
-                group_style
-            };
-            frame.render_widget(
-                Line::from(vec![
-                    Span::styled(icon, swatch),
-                    Span::styled(format!(" {} › ", lang.tr(choice_label(value))), group_style),
-                ])
-                .right_aligned(),
-                line,
-            );
-        }
-    }
-    section(frame, row(options, heading_y), lang.tr(title), style);
-    let top = heading_y + 1;
-    let space = options.height.saturating_sub(top);
-    let pitch = if space >= choices.len() as u16 * 2 {
-        2
-    } else {
-        1
-    };
-    let visible = space.div_ceil(pitch);
-    let start = (cursor + 1).saturating_sub(usize::from(visible));
-    for (offset, &name) in choices
-        .iter()
-        .skip(start)
-        .take(usize::from(visible))
-        .enumerate()
-    {
-        let active = offset + start == cursor;
-        let cell_style = if active { style.selected } else { style.base };
-        let line = row(options, top + pitch * offset as u16);
-        let prefix = if active { "› " } else { "  " };
-        let mut spans = vec![Span::raw(prefix)];
-        if group == 1 {
-            spans.push(Span::styled(
-                "██ ",
-                theme.swatch(name, app.no_color, cell_style),
-            ));
-        }
-        if group == 2 {
-            spans.push(Span::styled(
-                format!("{} ", languages[start + offset].mark()),
-                style.muted,
-            ));
-        }
-        spans.push(Span::raw(lang.tr(choice_label(name))));
-        frame.render_widget(Paragraph::new(Line::from(spans)).style(cell_style), line);
-        if name == applied {
-            frame.render_widget(Line::styled("✓ ", cell_style).right_aligned(), line);
-        }
-    }
+    let description = entry.detail.clone();
+    let text: Vec<_> = [
+        Line::styled(entry.label.clone(), style.heading),
+        Line::raw(""),
+    ]
+    .into_iter()
+    .chain(description.lines().map(Line::raw))
+    .collect();
+    let para = Paragraph::new(text).wrap(Wrap { trim: false });
+    let [_, content] = Layout::vertical([Constraint::Length(2), Constraint::Min(0)]).areas(details);
+    dashboard.max_detail_offset = para
+        .line_count(content.width)
+        .saturating_sub(content.height.into())
+        .min(usize::from(u16::MAX)) as u16;
+    dashboard.detail_offset = dashboard.detail_offset.min(dashboard.max_detail_offset);
+    frame.render_widget(para.scroll((dashboard.detail_offset, 0)), content);
 }
 
 fn shortcuts(dashboard: &Dashboard) -> &'static [(&'static str, &'static str)] {
     match dashboard.screen {
         Screen::Identity(_) => &[("tab", "Next field"), ("ctrl+s", "Save"), ("esc", "Cancel")],
+        Screen::Commands => &[("↑↓", "Move"), ("enter", "Select"), ("esc", "Back")],
         Screen::Busy => &[("ctrl+c", "Cancel and quit")],
-        Screen::Confirm(_) => &[("enter", "Proceed"), ("esc", "Cancel")],
-        Screen::Path(_) => &[("enter", "Review"), ("esc", "Cancel")],
-        Screen::Result(_) => &[("↑↓", "Scroll"), ("enter", "Back"), ("q", "Quit")],
+        Screen::Confirm(_) => &[("←→", "Select"), ("enter", "Confirm"), ("esc", "Cancel")],
+        Screen::Path(..) => &[("enter", "Review"), ("esc", "Cancel")],
+        Screen::Help(_) | Screen::Result(_) => {
+            &[("↑↓", "Scroll"), ("enter", "Back"), ("q", "Quit")]
+        }
         Screen::Filter => &[
             ("enter", "Done"),
             ("ctrl+u", "Clear search"),
@@ -433,6 +378,7 @@ fn shortcuts(dashboard: &Dashboard) -> &'static [(&'static str, &'static str)] {
             ("enter", "Switch"),
             ("/", "Filter"),
             ("tab", "Sections"),
+            ("^P", "Commands"),
             ("q", "Quit"),
         ],
         Screen::Browse if dashboard.section == 2 => &[
@@ -441,21 +387,15 @@ fn shortcuts(dashboard: &Dashboard) -> &'static [(&'static str, &'static str)] {
             ("a", "Apply"),
             ("↑↓", "Move"),
             ("tab", "Sections"),
+            ("^P", "Commands"),
             ("q", "Quit"),
         ],
-        Screen::Browse if dashboard.section == 5 => &[
-            ("enter", "Select"),
-            ("↑↓", "Move"),
-            ("m", "Appearance"),
-            ("c", "Accent color"),
-            ("l", "Language"),
-            ("esc", "Back"),
-            ("q", "Quit"),
-        ],
+        Screen::Browse if dashboard.section == 5 => dashboard.settings.shortcuts(),
         Screen::Browse => &[
             ("enter", "Open"),
             ("↑↓", "Move"),
             ("tab", "Sections"),
+            ("^P", "Commands"),
             ("/", "Filter"),
             ("t", "Theme"),
             ("r", "Reload"),
@@ -464,24 +404,84 @@ fn shortcuts(dashboard: &Dashboard) -> &'static [(&'static str, &'static str)] {
     }
 }
 
-fn footer(dashboard: &Dashboard, width: u16, style: &Styles) -> Vec<Line<'static>> {
-    let mut lines = vec![];
-    let mut line = Line::default();
-    for &(key, label) in shortcuts(dashboard) {
-        let item = Line::from(vec![
-            Span::styled(key, style.key),
-            Span::styled(format!(" {}", dashboard.language.tr(label)), style.bar),
-        ]);
-        if line.width() > 0 && line.width() + 2 + item.width() > usize::from(width) {
-            lines.push(std::mem::take(&mut line));
+pub(super) fn key_reference(dashboard: &Dashboard) -> String {
+    let mut bindings = shortcuts(dashboard).to_vec();
+    let extra: &[(&str, &str)] = if dashboard.section == 5 {
+        &[
+            ("m", "Appearance"),
+            ("c", "Accent color"),
+            ("l", "Language"),
+        ]
+    } else {
+        &[
+            ("home/end", "Move"),
+            ("pgup/pgdn", "Move"),
+            ("^U", "Clear search"),
+            ("r", "Reload"),
+            ("esc", "Back"),
+        ]
+    };
+    bindings.extend(extra);
+    if matches!(dashboard.section, 1..=4) && dashboard.compact_width {
+        bindings.push(("v/→", "Details"));
+    }
+    bindings.extend([("^1–6", "Sections"), ("^P", "Commands"), ("^C", "Quit")]);
+    let mut keys = std::collections::HashSet::new();
+    bindings
+        .into_iter()
+        .filter(|(key, _)| keys.insert(*key))
+        .map(|(key, label)| format!("{key:<14}{}", dashboard.language.tr(label)))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn footer(dashboard: &Dashboard, width: u16, style: &Styles) -> Line<'static> {
+    let confirm = matches!(dashboard.screen, Screen::Confirm(_));
+    let body = if confirm { style.dialog } else { style.bar };
+    let key_style = if confirm {
+        body.add_modifier(Modifier::BOLD)
+    } else {
+        style.key
+    };
+    let help = matches!(dashboard.screen, Screen::Browse)
+        && !(dashboard.section == 5 && dashboard.settings.confirming());
+    let bindings = shortcuts(dashboard)
+        .iter()
+        .copied()
+        .chain(help.then_some(("?", "All keys")));
+    let items = bindings
+        .map(|(key, label)| {
+            Line::from(vec![
+                Span::styled(key, key_style),
+                Span::styled(format!(" {}", dashboard.language.tr(label)), body),
+            ])
+        })
+        .collect::<Vec<_>>();
+    let available = usize::from(width);
+    let total = items.iter().map(Line::width).sum::<usize>() + 2 * items.len().saturating_sub(1);
+    let page_width = if total > available {
+        available.saturating_sub(6)
+    } else {
+        available
+    };
+    let mut pages = vec![Line::default()];
+    for item in items {
+        let mut line = pages.last_mut().unwrap();
+        if !line.spans.is_empty() && line.width() + 2 + item.width() > page_width {
+            pages.push(Line::default());
+            line = pages.last_mut().unwrap();
         }
         if !line.spans.is_empty() {
             line.spans.push(Span::raw("  "));
         }
         line.spans.extend(item.spans);
     }
-    lines.push(line);
-    lines
+    let count = pages.len();
+    let mut line = pages.swap_remove(dashboard.footer_page % count);
+    if count > 1 {
+        line.spans.push(Span::styled("  F6 ›", key_style));
+    }
+    line
 }
 
 fn overlay(frame: &mut Frame, area: Rect, title: &str, text: &str, style: &Styles, show_end: bool) {
@@ -523,9 +523,88 @@ fn overlay(frame: &mut Frame, area: Rect, title: &str, text: &str, style: &Style
     );
 }
 
+pub(super) fn confirmation(
+    frame: &mut Frame,
+    dashboard: &mut Dashboard,
+    title: &str,
+    text: &str,
+    style: &Styles,
+) {
+    let area = frame.area();
+    let width = area.width.saturating_sub(4).min(62);
+    let inner_width = width.saturating_sub(4);
+    let body = Paragraph::new(text)
+        .style(style.dialog)
+        .wrap(Wrap { trim: false });
+    let lines = body.line_count(inner_width).min(u16::MAX.into()) as u16;
+    let height = lines.saturating_add(7).min(area.height.saturating_sub(2));
+    let dialog = Rect::new(
+        area.x + (area.width - width) / 2,
+        area.y + (area.height - height) / 2,
+        width,
+        height,
+    );
+    frame.render_widget(Clear, dialog);
+    frame.render_widget(
+        Block::bordered()
+            .border_type(BorderType::Rounded)
+            .style(style.dialog),
+        dialog,
+    );
+    let content = dialog.inner(Margin {
+        horizontal: 2,
+        vertical: 1,
+    });
+    frame.render_widget(
+        Line::styled(title, style.dialog.add_modifier(Modifier::BOLD)),
+        row(content, 0),
+    );
+    let labels = [
+        dashboard.language.tr("Cancel"),
+        dashboard.language.tr("Confirm"),
+    ];
+    let stacked = labels.iter().map(|s| s.width()).sum::<usize>() + 10 > usize::from(content.width);
+    let y = content.bottom() - 1 - u16::from(stacked);
+    let start = dialog.y + if height < 9 { 2 } else { 3 };
+    let visible = y.saturating_sub(start + u16::from(height >= 9)).max(1);
+    dashboard.max_offset = lines.saturating_sub(visible);
+    dashboard.offset = dashboard.offset.min(dashboard.max_offset);
+    dashboard.page_size = usize::from(visible);
+    frame.render_widget(
+        body.scroll((dashboard.offset, 0)),
+        Rect::new(content.x, start, content.width, visible),
+    );
+    let mut x = content.x;
+    for (i, label) in labels.into_iter().enumerate() {
+        let focused = (i == 1) == dashboard.accept;
+        let label = clipped(label, usize::from(content.width.saturating_sub(4)));
+        let title = if focused {
+            format!("> {label} <")
+        } else {
+            format!("[ {label} ]")
+        };
+        let width = title.width() as u16;
+        let button = Rect::new(x, y + u16::from(stacked && i == 1), width, 1);
+        let ink = if focused {
+            style
+                .dialog
+                .add_modifier(Modifier::BOLD | Modifier::REVERSED)
+        } else {
+            style.dialog
+        };
+        frame.render_widget(Line::styled(title, ink), button);
+        dashboard.hits.push((button, Hit::Confirm(i == 1)));
+        if !stacked {
+            x += width + 2;
+        }
+    }
+}
+
 pub(super) fn draw(frame: &mut Frame, app: &App, dashboard: &mut Dashboard) {
     let lang = dashboard.language;
     let area = frame.area();
+    dashboard.compact_width = area.width < 76;
+    dashboard.hits.clear();
     let style = dashboard.theme.styles(app.no_color);
     frame.render_widget(Block::default().style(style.base), area);
     if area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
@@ -545,14 +624,21 @@ pub(super) fn draw(frame: &mut Frame, app: &App, dashboard: &mut Dashboard) {
     let [_, body, foot] = Layout::vertical([
         Constraint::Length(3),
         Constraint::Min(1),
-        Constraint::Length(hints.len() as u16),
+        Constraint::Length(1),
     ])
     .areas(content);
     if let Screen::Identity(editor) = &dashboard.screen {
+        dashboard.hits.push((body, Hit::Editor(body)));
         editor.draw(frame, body, &style, |s| lang.tr(s).to_owned());
-    } else if let Screen::Result(text) = &dashboard.screen {
-        section(frame, row(body, 0), lang.tr("Result"), &style);
+    } else if let Screen::Result(text) | Screen::Help(text) = &dashboard.screen {
+        let title = if matches!(dashboard.screen, Screen::Help(_)) {
+            "All keys"
+        } else {
+            "Result"
+        };
+        section(frame, row(body, 0), lang.tr(title), &style);
         let [_, output] = Layout::vertical([Constraint::Length(2), Constraint::Min(0)]).areas(body);
+        dashboard.page_size = usize::from(output.height).max(1);
         let para = Paragraph::new(text.as_str()).wrap(Wrap { trim: false });
         dashboard.max_offset = para
             .line_count(output.width)
@@ -568,7 +654,7 @@ pub(super) fn draw(frame: &mut Frame, app: &App, dashboard: &mut Dashboard) {
         {
             home(frame, body, app, dashboard, &style);
         } else if dashboard.section == 5 {
-            settings(frame, body, app, dashboard, &style);
+            super::settings::draw(frame, body, app, dashboard, &style);
         } else {
             browser(frame, body, dashboard, &style);
         }
@@ -579,13 +665,13 @@ pub(super) fn draw(frame: &mut Frame, app: &App, dashboard: &mut Dashboard) {
                     text.push_str("\n\n");
                     text.push_str(lang.tr("Dry run is active."));
                 }
-                overlay(frame, body, lang.tr("Review action"), &text, &style, false);
+                confirmation(frame, dashboard, lang.tr("Review action"), &text, &style);
             }
-            Screen::Path(path) => overlay(
+            Screen::Path(path, caret) => overlay(
                 frame,
                 body,
                 lang.tr("Archive path"),
-                &format!("{path}▏"),
+                &format!("{}▏{}", &path[..*caret], &path[*caret..]),
                 &style,
                 true,
             ),
@@ -605,6 +691,9 @@ pub(super) fn draw(frame: &mut Frame, app: &App, dashboard: &mut Dashboard) {
         Rect::new(area.x, foot.y, area.width, foot.height),
     );
     frame.render_widget(Paragraph::new(hints).style(style.bar), foot);
+    if matches!(dashboard.screen, Screen::Commands) {
+        super::commands::draw(frame, area, dashboard, &style);
+    }
 }
 #[cfg(test)]
 mod tests {
@@ -630,6 +719,9 @@ mod tests {
         let line = |y| (0..100).map(|x| frame[(x, y)].symbol()).collect::<String>();
         assert!(line(0).starts_with("  Warden  /  Overview"));
         assert!(line(1).contains("6 Settings"));
+        assert_eq!(frame[(18, 6)].symbol(), "─");
+        assert_eq!(frame[(18, 6)].fg, Color::Rgb(62, 62, 62));
+        assert!(!frame[(18, 6)].modifier.contains(Modifier::BOLD));
         assert!(line(6).contains("WORKSPACE") && line(6).contains("CONFIGURATION"));
         assert!(line(8).starts_with("  › Browse identities"));
         assert_eq!(frame[(4, 8)].bg, frame[(46, 8)].bg);
@@ -637,12 +729,12 @@ mod tests {
         assert!(line(29).contains("enter Open"));
         assert_ne!(frame[(2, 29)].fg, frame[(8, 29)].fg);
         dashboard.select_section(3);
-        dashboard.open(&app).unwrap();
+        dashboard.open();
         terminal.draw(|f| draw(f, &app, &mut dashboard)).unwrap();
         let frame = terminal.backend().buffer();
         let text = frame.content.iter().map(|c| c.symbol()).collect::<String>();
         assert!(text.contains("Review action") && text.contains("Dry run is active."));
-        assert!(text.contains("enter Proceed") && text.contains("esc Cancel"));
+        assert!(text.contains("> Cancel <") && text.contains("[ Confirm ]"));
         assert!(text.contains("6 Settings") && text.contains("DETAILS"));
     }
 
@@ -657,8 +749,11 @@ mod tests {
         };
         let mut model = Dashboard::new(&app);
         model.language = super::super::Language::ALL[1];
+        use crossterm::event::{KeyCode, KeyEvent};
         model.select_section(5);
-        model.cursor = super::super::theme::MODES.len() + 1;
+        for code in [KeyCode::Down, KeyCode::Enter, KeyCode::Down] {
+            model.settings_key(&app, KeyEvent::from(code)).unwrap();
+        }
         for (w, h) in [(100, 30), (38, 12)] {
             let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
             terminal.draw(|f| draw(f, &app, &mut model)).unwrap();
@@ -676,7 +771,7 @@ mod tests {
                     .iter()
                     .any(|line| line.contains("› ██ Green") && !line.contains('✓'))
             );
-            assert!(lines.iter().any(|line| line.contains("c Accent color")));
+            assert!(lines.iter().any(|line| line.contains("Reset All")));
         }
     }
 
@@ -717,10 +812,64 @@ mod tests {
             model.paste("rustf");
             let text = snapshot(&mut model);
             assert!(text.contains("rustf") && text.contains("rustfmt"));
-            assert!(text.contains("[^U]") && !text.contains("cargo"));
+            assert!(text.contains("[x]") && !text.contains("cargo"));
             model.screen = Screen::Browse;
             let text = snapshot(&mut model);
-            assert!(text.contains("rustf") && text.contains("[/]"));
+            assert!(text.contains("rustf") && text.contains("[x]"));
+        }
+    }
+
+    #[test]
+    fn package_rows_keep_the_name_visible_and_search_the_source() {
+        let home = tempfile::tempdir().unwrap();
+        let app = App {
+            home: home.path().into(),
+            config_file: None,
+            dry: true,
+            no_color: false,
+        };
+        let mut model = Dashboard::new(&app);
+        model
+            .config
+            .packages
+            .entry("test-manager".into())
+            .or_default()
+            .insert(
+                "formula".into(),
+                (0..12).map(|i| format!("package-{i:02}")).collect(),
+            );
+        model.select_section(2);
+        model.filter = "manager / formula".into();
+        model.apply_filter();
+        assert_eq!(model.visible.len(), 12);
+        model.cursor = 9;
+        for (w, h, pitch) in [(100, 28, 3), (41, 16, 2), (38, 12, 1)] {
+            let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+            terminal.draw(|f| draw(f, &app, &mut model)).unwrap();
+            let rect = model
+                .hits
+                .iter()
+                .find_map(|(r, hit)| matches!(hit, Hit::Entry(9)).then_some(r))
+                .unwrap();
+            let buffer = terminal.backend().buffer();
+            let line = |y: u16| {
+                (rect.x..rect.right())
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+            };
+            assert!(line(rect.y).contains("› package-09"));
+            if pitch > 1 {
+                assert_eq!(rect.height, 2);
+                assert!(line(rect.y + 1).contains("test-manager / formula"));
+            } else {
+                assert_eq!(rect.height, 1);
+            }
+            let targets = model
+                .hits
+                .iter()
+                .filter(|(_, h)| matches!(h, Hit::Entry(_)))
+                .count();
+            assert_eq!(targets, model.page_size.min(12));
         }
     }
 
@@ -734,6 +883,7 @@ mod tests {
             no_color: false,
         };
         let mut model = Dashboard::new(&app);
+        model.theme.mode = "clear";
         for (w, h) in [(120, 36), (78, 24), (38, 12), (20, 8), (1, 1)] {
             let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
             for i in 0..SECTIONS.len() {
@@ -749,7 +899,11 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
         terminal.draw(|f| draw(f, &app, &mut model)).unwrap();
         for cell in terminal.backend().buffer().content.iter() {
-            assert_eq!((cell.fg, cell.bg), (Color::Reset, Color::Reset));
+            for color in [cell.fg, cell.bg] {
+                if let Color::Rgb(r, g, b) = color {
+                    assert!(r == g && g == b);
+                }
+            }
         }
     }
 }

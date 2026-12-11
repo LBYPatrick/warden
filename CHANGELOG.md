@@ -10,7 +10,8 @@
 
 ### Changed
 
-- Match dashboard outlines to Ashley’s palette on light and dark terminals.
+- Match Ashley’s Settings navigation, mouse controls, and command search.
+- Use Ashley’s divider colors and background shading in color and monochrome terminals.
 
 - Group command help, identity settings, package plans, and archive reports. Use the dashboard accent for terminal headings.
 

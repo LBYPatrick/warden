@@ -1,10 +1,11 @@
-use super::theme::Styles;
+use super::{Language, theme::Styles};
 use crate::{App, Config, config::Identity};
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{Frame, layout::Rect, widgets::Paragraph};
 use std::path::PathBuf;
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 const KEYS: [&str; 3] = ["name", "email", "signing_key"];
 const LABELS: [&str; 4] = ["Target", "Git name", "Email", "Signing key"];
@@ -69,12 +70,6 @@ impl IdentityEditor {
     }
 
     pub(super) fn key(&mut self, key: KeyEvent) -> EditorAction {
-        let input = &mut self.inputs[self.field];
-        let left = input[..self.caret]
-            .char_indices()
-            .next_back()
-            .map_or(0, |(i, _)| i);
-        let right = self.caret + input[self.caret..].chars().next().map_or(0, char::len_utf8);
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         match key.code {
             KeyCode::Esc => return EditorAction::Cancel,
@@ -82,29 +77,69 @@ impl IdentityEditor {
             KeyCode::Enter if self.field == LABELS.len() - 1 => return EditorAction::Save,
             KeyCode::BackTab | KeyCode::Up => self.move_field(LABELS.len() - 1),
             KeyCode::Tab | KeyCode::Down | KeyCode::Enter => self.move_field(1),
-            KeyCode::Left => self.caret = left,
-            KeyCode::Right => self.caret = right,
-            KeyCode::Home => self.caret = 0,
-            KeyCode::End => self.caret = input.len(),
-            KeyCode::Delete => {
-                input.replace_range(self.caret..right, "");
-                self.error = None;
+            _ => {
+                if super::input::edit(&mut self.inputs[self.field], &mut self.caret, key) {
+                    self.error = None;
+                }
             }
-            KeyCode::Backspace => {
-                input.replace_range(left..self.caret, "");
-                self.caret = left;
-                self.error = None;
-            }
-            KeyCode::Char(ch)
-                if !ctrl && !ch.is_control() && !key.modifiers.contains(KeyModifiers::ALT) =>
-            {
-                input.insert(self.caret, ch);
-                self.caret += ch.len_utf8();
-                self.error = None;
-            }
-            _ => {}
         }
         EditorAction::Continue
+    }
+
+    fn fields(&self, area: Rect, labels: &[String; 4]) -> [Rect; 4] {
+        let label_width = labels.iter().map(|label| label.width()).max().unwrap_or(0) as u16;
+        let indent = (label_width + 2).min(area.width / 2);
+        let top = if area.height >= 9 {
+            3
+        } else {
+            u16::from(area.height >= 6)
+        };
+        let pitch = if area.height >= 13 { 2 } else { 1 };
+        std::array::from_fn(|i| {
+            Rect::new(
+                area.x + indent,
+                area.y + top + pitch * i as u16,
+                area.width.saturating_sub(indent).min(72),
+                1,
+            )
+        })
+    }
+
+    fn visible_start(&self, i: usize, width: u16) -> usize {
+        if self.field != i {
+            return 0;
+        }
+        let mut used = 0;
+        for (offset, glyph) in self.inputs[i][..self.caret].grapheme_indices(true).rev() {
+            used += glyph.width();
+            if used >= usize::from(width.saturating_sub(1)) {
+                return offset + glyph.len();
+            }
+        }
+        0
+    }
+
+    pub(super) fn click(&mut self, area: Rect, x: u16, y: u16, language: Language) {
+        let labels = LABELS.map(|s| language.tr(s).to_owned());
+        for (i, rect) in self.fields(area, &labels).into_iter().enumerate() {
+            if y != rect.y || y >= area.bottom() || x < area.x || x >= rect.right() {
+                continue;
+            }
+            let start = self.visible_start(i, rect.width);
+            let input = &self.inputs[i];
+            let mut column = rect.x + 1;
+            let mut offset = start;
+            for glyph in input[start..].graphemes(true) {
+                column += glyph.width() as u16;
+                if column > x {
+                    break;
+                }
+                offset += glyph.len();
+            }
+            self.field = i;
+            self.caret = if x < rect.x { input.len() } else { offset };
+            break;
+        }
     }
 
     pub(super) fn draw(
@@ -117,67 +152,40 @@ impl IdentityEditor {
         if area.width < 4 || area.height < 4 {
             return;
         }
-        let x = area.x + 1;
-        let width = area.width - 2;
-        let row = |y| Rect::new(x, y, width, 1);
-        let tall = area.height >= 9;
         let title = if self.original.is_some() {
             "Edit identity"
         } else {
             "Add identity"
         };
-        let mut y = area.y;
+        let row = |y| Rect::new(area.x, y, area.width, 1);
         if area.height >= 6 {
-            frame.render_widget(Paragraph::new(tr(title)).style(styles.heading), row(y));
-            y += 1;
+            frame.render_widget(Paragraph::new(tr(title)).style(styles.heading), row(area.y));
         }
-        if tall {
+        if area.height >= 9 {
             let detail = format!("{}  {}", tr("Configuration"), self.path.display());
-            frame.render_widget(Paragraph::new(detail).style(styles.muted), row(y));
-            y += 2;
+            frame.render_widget(Paragraph::new(detail).style(styles.muted), row(area.y + 1));
         }
         let labels = LABELS.map(&tr);
-        let label_width = (labels
-            .iter()
-            .map(|label| label.width())
-            .max()
-            .unwrap_or_default() as u16
-            + 2)
-        .min(width / 2);
-        let value_width = width - label_width;
-        for (index, label) in labels.iter().enumerate() {
-            let active = self.field == index;
-            let input = &self.inputs[index];
-            let style = if active { styles.selected } else { styles.base };
-            frame.render_widget(
-                Paragraph::new(label.as_str()).style(if active {
-                    styles.heading
-                } else {
-                    styles.muted
-                }),
-                Rect::new(x, y, label_width, 1),
-            );
-            let mut start = 0;
+        let fields = self.fields(area, &labels);
+        for (i, rect) in fields.iter().enumerate() {
+            let active = self.field == i;
+            let label = Paragraph::new(labels[i].as_str()).style(if active {
+                styles.heading
+            } else {
+                styles.muted
+            });
+            frame.render_widget(label, Rect::new(area.x, rect.y, rect.x - area.x, 1));
+            let start = self.visible_start(i, rect.width);
+            let input = &self.inputs[i];
+            frame.render_widget(ratatui::widgets::Block::default().style(styles.bar), *rect);
+            let value = Rect::new(rect.x + 1, rect.y, rect.width - 1, 1);
+            frame.render_widget(Paragraph::new(&input[start..]).style(styles.bar), value);
             if active {
-                let mut seen = 0;
-                for (i, ch) in input[..self.caret].char_indices().rev() {
-                    seen += ch.width().unwrap_or(0);
-                    if seen >= usize::from(value_width) {
-                        start = i + ch.len_utf8();
-                        break;
-                    }
-                }
-                let offset = input[start..self.caret]
-                    .width()
-                    .min(usize::from(value_width - 1)) as u16;
-                frame.set_cursor_position((x + label_width + offset, y));
+                let offset = input[start..self.caret].width() as u16;
+                frame.set_cursor_position((value.x + offset.min(value.width - 1), value.y));
             }
-            frame.render_widget(
-                Paragraph::new(&input[start..]).style(style),
-                Rect::new(x + label_width, y, value_width, 1),
-            );
-            y += 1;
         }
+        let y = fields[3].bottom();
         if let Some(message) = &self.error
             && y < area.bottom()
         {
@@ -185,7 +193,7 @@ impl IdentityEditor {
                 Paragraph::new(tr(message))
                     .style(styles.heading)
                     .wrap(ratatui::widgets::Wrap { trim: true }),
-                Rect::new(x, y, width, area.bottom() - y),
+                Rect::new(area.x, y, area.width, area.bottom() - y),
             );
         }
     }
