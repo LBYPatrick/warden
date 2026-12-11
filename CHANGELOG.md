@@ -2,6 +2,34 @@
 
 ## [Unreleased]
 
+### Added
+
+- Add and edit Git identities in the dashboard. Save changes to the active configuration file.
+- Search the Packages tab by name, manager, or type.
+- Select a dashboard language in Settings or use the terminal locale.
+
+### Changed
+
+- Match Ashley’s Settings navigation, mouse controls, and command search.
+- Use Ashley’s divider colors and background shading in color and monochrome terminals.
+
+- Group command help, identity settings, package plans, and archive reports. Use the dashboard accent for terminal headings.
+
+- Match the Ashley dashboard layout. Add section tabs, grouped actions, and a shortcut bar that adapts to the terminal width.
+- Restore the previous list selection when returning to a section.
+
+- Port the command line and terminal dashboard to Rust. Use Cargo for builds, tests, and release packages.
+- Keep package inventories for managers that are unavailable during a scan.
+
+### Fixed
+
+- Reuse original SSH keys across archive transfers. Keep separate host aliases that use the same key.
+
+- Report Git configuration errors when reading the current identity.
+- Preserve SSH global settings during restore. Read the full gzip stream before writing restored files.
+- Keep Linux package names with architecture suffixes. Accept an empty pacman inventory.
+- Clear the dashboard filter when changing sections. Disable actions when the terminal cannot show their confirmation.
+
 ## [2.1.0] - 2026-09-14
 
 ### Added

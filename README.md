@@ -1,13 +1,18 @@
 <h1 align="center">Warden</h1>
 <p align="center"><strong>Describe the system you live in</strong></p>
 <p align="center">
-  <img src="https://img.shields.io/badge/Go-1.25+-00ADD8?logo=go&logoColor=white" alt="Go" />
+  <img src="https://img.shields.io/badge/Rust-2024-b7410e?logo=rust&logoColor=white" alt="Rust" />
   <img src="https://img.shields.io/badge/version-2.1.0-blue" alt="Version" />
   <img src="https://img.shields.io/badge/license-LGPL--3.0-green" alt="License" />
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey" alt="Platform" />
 </p>
 
-Warden captures Git identities, SSH configuration, packages, and developer tools in a portable JSON5 file. A native Go executable provides both a CLI and an interactive dashboard, with the sidebar navigation, rounded detail panels, and configurable appearance used by [Ashley](https://github.com/LBYPatrick/ashley).
+Warden manages Git identities, SSH settings, packages, and developer tools on macOS and Linux.
+This experimental branch uses Rust for the command line and the terminal dashboard.
+The dashboard follows the navigation and appearance of [Ashley](https://github.com/LBYPatrick/ashley).
+
+Build this branch with `make build`. Run `./build/warden tui` to open its dashboard.
+The remote installer and `warden update` select published releases.
 
 ## Install
 
@@ -60,26 +65,47 @@ With redirected input/output, bare `warden` prints help. `warden tui` requires a
 
 ## Dashboard
 
-The TUI has Overview, Identities, Packages, Archives, Maintenance, and Settings sections. Wide terminals show selection details beside the list; narrow terminals use a compact layout.
+The top row shows the current section. Use the numbered tabs to switch sections.
+Overview groups identity and package actions under Workspace and backup actions under Archives.
+Wide terminals also show a configuration summary. The shortcut bar shows the keys for the current screen.
 
 | Key | Action |
 |---|---|
-| `←` / `→`, Tab / Shift-Tab | Change section |
+| Ctrl-1 through Ctrl-6 | Change section |
+| Ctrl-P | Find a command or section |
+| `?` | Show keyboard shortcuts |
+| F6 | Show the next page of shortcuts |
 | `1`–`6` | Jump to a section |
 | `↑` / `↓`, `j` / `k` | Move through entries |
 | Enter | Open or review selected action |
 | `/` | Filter entries |
-| `t` | Open appearance settings |
+| `t` | Open Settings |
+| `n` / `e` in Identities | Add an identity or edit the selected identity |
+| Tab / Shift-Tab in the editor | Select the next or previous field |
+| Ctrl-S / Esc in the editor | Save or cancel the edit |
+| Ctrl-U in the search bar | Clear the search text |
 | `r` | Reload configuration |
 | `s` in Packages | Scan installed packages |
 | `a` in Packages | Review and apply configuration |
 | `b` | Review a full backup |
-| Esc | Cancel, clear filter, or return from a result |
+| Esc | Close the current screen or filter. Return to Overview from a section. Exit from Overview. |
+| Home / End | Select the first or last entry |
+| Tab / Shift-Tab in Settings | Move between categories |
+| Right / Left in Settings | Open options or return to categories |
+| `r` / `R` in Settings | Reset the current setting or review a reset of all settings |
 | `q` / Ctrl-C | Quit |
 
 Identity switches, package application, restores, backups, updates, and maintenance actions have a review screen. Restore accepts an archive path, including spaces. Operations show their result or error in a scrollable panel. Start with `warden --dry-run` to preview actions.
 
-Press `t` (or `6`) to choose **Clear (default), Dark, or Light mode** and an accent: blue, green, purple, orange, rose, cyan, ocean, sunset, grape, or forest. Use ↑/↓ and Enter to apply a choice immediately. Preferences are saved in `~/.warden/theme.json`, independently of your portable system configuration. `NO_COLOR` and `WARDEN_NO_COLOR` suppress styling; `--dry-run` previews appearance without saving it.
+The identity editor shows the active configuration path. Save an entry to use it in the dashboard and the CLI. To edit a specific file, start with `warden -c PATH tui`. Saving writes formatted JSON and removes JSON5 comments.
+
+In Packages, press `/` to search by package name, manager, type, or tool name. The list updates as you type. Press Enter to return to the list. Press Esc from the list to clear the search.
+
+In Settings, select a category with the arrow keys. Press Enter to open its options. Move to an option, then press Enter to apply it. A check mark shows the current value. On narrow terminals, the options open on a separate page. Press Esc to return.
+
+Click a category or an option to select it. Click Done to leave Settings.
+
+Auto mode follows the terminal background. Clear mode uses the terminal’s own background. The default language follows the terminal locale. Commands show their original output. Warden saves these preferences in `~/.warden/theme.json`. Use `--dry-run` to preview changes.
 
 ## Configuration
 
@@ -149,7 +175,7 @@ warden pkg deps -o dependencies.json
 
 Developer tools: xcode (macOS), rustup, conda, node, pnpm, flutter, gcloud, aws, wrangler, android-tools. Tool installers may require additional system utilities or privileges.
 
-Scans replace the package/tool snapshot while preserving identities, and stop on a scan failure rather than saving incomplete results. Install/apply skips already-present entries unless forced. `--save` records successful and already-present packages; failed installations return a nonzero exit status. Homebrew installs in bulk with live CLI output and retries individual packages on failure. APT scans manual packages, falls back to dpkg, refreshes its index, filters unavailable packages, and uses bulk installation with individual retries. macOS operations that need Homebrew bootstrap it when missing. `pkg deps` emits JSON without decorative output.
+A scan updates the inventory for each available manager. It keeps identities and saved sections for unavailable managers. A scan error stops the save. Install/apply skips already-present entries unless forced. `--save` records successful and already-present packages; failed installations return a nonzero exit status. Homebrew installs in bulk with live CLI output and retries individual packages on failure. APT scans manual packages, falls back to dpkg, refreshes its index, filters unavailable packages, and uses bulk installation with individual retries. macOS operations that need Homebrew bootstrap it when missing. `pkg deps` emits JSON without decorative output.
 
 ### Backup and restore
 
@@ -163,9 +189,14 @@ warden restore ~/full.tar.gz --dry-run
 
 Modules are `git` (identities/signing keys), `ssh` (SSH config/keys), and `pkg` (packages/tools and Linux APT sources). Backup defaults to `all` and scans packages unless `--skip-scan` is supplied. Restore defaults to modules recorded in the archive. Only selected modules and their referenced keys are restored. Missing SSH config is backed up as an empty config. SSH hosts with missing key files are omitted by default; `--include-missing` retains those hosts and their original references with a notice.
 
-Identities merge by name, package/tool lists by sorted union, and SSH Host/Match blocks by name. Existing SSH config is copied to `~/.ssh/config.bak`. The `-c` override also controls restore's destination config. Linux APT sources use their original `/etc/apt` paths and can require sudo.
+Restore merges identities by name and combines package and tool lists. It matches SSH `Host` blocks by their alias patterns.
+It keeps distinct aliases that share a key or server. It also keeps repeated blocks with different settings. Existing SSH config is copied to `~/.ssh/config.bak`. The `-c` override also controls restore's destination config. Linux APT sources use their original `/etc/apt` paths and can require sudo.
 
-**Key deduplication:** Git and SSH share a content-based key collector. Identical pairs under different names are archived once. Restore searches `~/.ssh`, `~/.warden/keys`, configured signing keys, and SSH identity paths, reuses matching key pairs, and rewrites references. Public-key comments and supported private-key encodings do not affect identity. Encrypted private keys that cannot be parsed without a passphrase are compared by contents. Existing different keys are preserved under their original names; incoming collisions receive a new name. Repeated restores do not add copies, including duplicate pairs in older Python archives.
+Warden stores one key pair in the archive when several names refer to the same key.
+Restore searches `~/.ssh`, `~/.warden/keys`, configured Git signing keys, and SSH identity paths.
+It checks the public fingerprint, including the fingerprint in supported encrypted OpenSSH keys.
+It compares opaque files by content. Restore prefers a complete original pair over a complete Warden-managed copy.
+It updates matching references in the selected modules and leaves existing key files in place.
 
 Archives contain private keys and are **not encrypted**. Archives, configs, and restored keys are written with private permissions. Restore rejects traversal, links, duplicate members, invalid metadata, and oversized archives before applying changes. Writes are atomic per file, not a transaction across the whole restore.
 
@@ -185,9 +216,11 @@ Mole is installed through Homebrew if needed. `mole clean --dry-run` and `mole o
 
 ### Global options and mirrors
 
-`-c PATH`, `--dry-run`, and `--no-color` work before or after subcommands. `--version` reports the embedded binary version. Piped CLI output is plain text; `NO_COLOR` and truthy `WARDEN_NO_COLOR` disable color.
+`-c PATH`, `--dry-run`, and `--no-color` work before or after subcommands. `--version` reports the embedded binary version. The command line uses your dashboard accent for headings. Fields wrap to fit the terminal. Redirected output keeps long paths on one line.
 
-`WARDEN_USE_CN=1` enables the existing Homebrew, Rust, Node/npm, PyPI, and GitHub mirror mappings for downloads and installations. Truthy flags accept `1`, `true`, or `yes` in Go. Pass environment settings to the installer side of a pipe:
+Piped CLI output uses plain text. With `NO_COLOR` or `WARDEN_NO_COLOR=1`, the dashboard uses gray shades and the CLI uses plain text.
+
+`WARDEN_USE_CN=1` enables the existing Homebrew, Rust, Node/npm, PyPI, and GitHub mirror mappings for downloads and installations. Use `1`, `true`, or `yes` to enable a flag. Pass environment settings to the installer side of a pipe:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/LBYPatrick/warden/main/scripts/remote-install.sh \
@@ -196,30 +229,35 @@ curl -fsSL https://raw.githubusercontent.com/LBYPatrick/warden/main/scripts/remo
 
 ## Development and releases
 
-Go 1.25+ is required only to build from source.
+Use the stable Rust toolchain with Cargo, Clippy, and rustfmt.
 
 ```bash
-make format        # gofmt + shell syntax checks
-make test          # race-enabled Go tests + vet
-make build         # build/warden with VERSION embedded
-make install       # install locally compiled binary and shell integrations
-make uninstall     # preserve configuration, keys, and archives
-make release       # four platform archives + per-archive SHA-256 files
-bash tests/install.sh  # offline installer test after make build
-bash tests/cli.sh      # compiled CLI and isolated Git/archive integration
-bash tests/migrate.sh  # offline Python-to-Go migration integration
+make format
+make test
+make build
+bash tests/cli.sh
+bash tests/install.sh
+bash tests/migrate.sh
 ```
 
-`cmd/warden` contains the entry point; `internal/app` owns config, identity, packages, archives, and updates; `internal/tui` owns the Bubble Tea dashboard. `scripts/release/package.sh` builds one self-contained archive. Runtime assets are the executable, license, man page, and completions.
+`make build` writes the executable to `build/warden`. Use `make install` to install it with the manual and shell completions.
 
-To publish, update `VERSION` and the README badge, commit the release, and push the matching `vX.Y.Z` tag. The release workflow verifies the tag/version match, runs tests, builds all four archives, and publishes a GitHub release. CI runs tests on macOS and Linux. Generated binaries and archives are ignored by Git.
+Run `bash scripts/release/package.sh` to build a release archive for the current platform and processor.
+Linux release builds use the musl Rust target and a musl C compiler.
+On macOS, `make release` builds all four archives. Install the required Rust targets, Zig, and cargo-zigbuild first.
+
+```bash
+rustup target add aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-musl x86_64-unknown-linux-musl
+make release
+```
+
+Use the same Rust toolchain for target installation and compilation.
+The release workflow builds packages for both processor types on macOS and Linux runners.
+Each archive contains the executable, license, manual, and shell completions.
+The package script writes a SHA-256 checksum beside each archive.
 
 For Zsh completions, add `fpath=(~/.zsh/completions $fpath)` before `autoload -Uz compinit && compinit`. Bash completions live in `~/.local/share/bash-completion/completions/warden`; the man page is in `~/.local/share/man/man1/warden.1`.
 
-See [the feature-parity audit](docs/feature-parity.md) for the Python baseline, regression coverage, and intentional migration changes.
-
 ## License
 
-[LGPL-3.0-or-later](LICENSE).
-
-Clear mode uses your terminal’s background and foreground, so configured transparency or blur remains visible. It does not enable terminal transparency itself. Existing saved Dark or Light preferences are preserved; choose Clear in Settings to switch.
+[LGPL-3.0-or-later](LICENSE). The dashboard uses terminal input handling and translations from Ashley under the [MIT license](licenses/Ashley.txt).

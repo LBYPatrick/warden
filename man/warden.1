@@ -36,8 +36,14 @@ to override with an explicit config file.
 .SS "Interactive dashboard"
 .B warden tui
 opens an Ashley-style dashboard. Bare warden opens it when attached to a terminal.
-Use Tab or arrow keys to navigate, Enter to review actions, and q to quit.
-Use / to filter, s to scan packages, and a to apply them.
+Use Ctrl-1 through Ctrl-6 to switch sections. Press Ctrl-P to find a command.
+In Identities, press n to add an entry or e to edit the selected entry.
+Press Ctrl-S to save changes to the active configuration file.
+In Packages, press / to search. Press Ctrl-U to clear the search.
+Press s to scan packages or a to apply them.
+In Settings, select a category and press Enter to open its options.
+Press Enter to apply an option. Press Esc to return.
+The default language follows the terminal locale.
 .SS "Identity (warden id)"
 .TP
 .B id switch \fItarget\fR

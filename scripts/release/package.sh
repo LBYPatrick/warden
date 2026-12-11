@@ -2,8 +2,9 @@
 # Build one self-contained release archive. No interpreter or checkout is shipped.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
-platform="${1:-$(go env GOOS)}"
-arch="${2:-$(go env GOARCH)}"
+platform="${1:-$(uname -s | tr '[:upper:]' '[:lower:]')}"
+arch="${2:-$(uname -m)}"
+case "$arch" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; esac
 case "$platform/$arch" in
     darwin/arm64 | darwin/amd64 | linux/arm64 | linux/amd64) ;;
     *) echo "Unsupported release platform: $platform/$arch" >&2; exit 1 ;;
@@ -14,8 +15,20 @@ archive="warden-$version-$platform-$arch.tar.gz"
 mkdir -p dist
 staging="$(mktemp -d)"
 trap 'rm -rf "$staging"' EXIT
-CGO_ENABLED=0 GOOS="$platform" GOARCH="$arch" go build -trimpath -ldflags="-s -w -X main.version=$version" -o "$staging/warden" ./cmd/warden
-cp LICENSE "$staging/LICENSE"
+case "$arch" in amd64) cpu=x86_64 ;; arm64) cpu=aarch64 ;; esac
+case "$platform" in
+    linux) target="$cpu-unknown-linux-musl" ;;
+    darwin) target="$cpu-apple-darwin" ;;
+esac
+host="$(rustc -vV | awk '/^host:/ { print $2 }')"
+builder=build
+if [[ "$platform" == linux && "$host" != "$cpu-unknown-linux-"* ]]; then
+    builder=zigbuild
+fi
+target_dir="${CARGO_TARGET_DIR:-target}"
+cargo "$builder" --release --locked --target "$target" --target-dir "$target_dir"
+install -m 755 "$target_dir/$target/release/warden" "$staging/warden"
+cat LICENSE licenses/Ashley.txt > "$staging/LICENSE"
 cp -R man completions "$staging/"
 COPYFILE_DISABLE=1 tar -czf "dist/$archive" -C "$staging" warden LICENSE man completions
 (

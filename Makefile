@@ -1,12 +1,14 @@
-VERSION := $(shell cat VERSION)
+CARGO_TARGET_DIR ?= target
 .PHONY: build format test install uninstall clean release
 build:
-	go build -trimpath -ldflags="-s -w -X main.version=$(VERSION)" -o build/warden ./cmd/warden
+	cargo build --locked --release --target-dir "$(CARGO_TARGET_DIR)"
+	mkdir -p build
+	install -m 755 "$(CARGO_TARGET_DIR)/release/warden" build/warden
 format:
 	bash tidy.sh
 test:
-	go test -race ./...
-	go vet ./...
+	cargo test --locked
+	cargo clippy --locked --all-targets -- -D warnings
 install: build
 	mkdir -p "$(HOME)/.local/bin"
 	install -m 755 build/warden "$(HOME)/.local/bin/.warden-new"
@@ -18,6 +20,7 @@ install: build
 uninstall:
 	bash scripts/uninstall.sh
 clean:
+	cargo clean
 	rm -rf build dist
 release:
 	bash scripts/release/package.sh darwin arm64
